@@ -686,6 +686,7 @@ function render() {
   // that is not the chosen train, and tints the return leg by its confidence.
   els.svg.dataset.pick = run ? "1" : "0"
   els.svg.dataset.src = sched?.returnSource ?? ""
+  paintPickState()
 
   let delayed = 0
   const notices = new Set()
@@ -769,7 +770,6 @@ function positionText(run) {
 function syncTrains() {
   const layer = els.svg.querySelector("#train-layer")
   if (!layer || stationY.size === 0) return
-  const s = t()
   const seen = new Set()
 
   // Trains bunch outside busy stations; nudge them along their own track so
@@ -807,10 +807,7 @@ function syncTrains() {
       node.dataset.short = isShortTrip(run) ? "1" : "0"
       node.dataset.phase = run.pos.phase
       node.dataset.level = String(lateLevel(run))
-      node.dataset.picked = state.pickId === run.id ? "1" : "0"
-      node.setAttribute("aria-pressed", state.pickId === run.id ? "true" : "false")
       paintLateTag(node, run)
-      node.setAttribute("aria-label", `${network.name(run.dest, LANG)} · ${positionText(run)} · ${state.pickId === run.id ? s.pickExit : s.pickHint}`)
     }
   }
 
@@ -818,6 +815,24 @@ function syncTrains() {
     if (!seen.has(id)) {
       node.remove()
       trainNodes.delete(id)
+    }
+  }
+  paintPickState()
+}
+
+// Which chip is chosen is click-time state, so it is painted by render() as
+// well as by the frame loop: a chip that only learned it was picked on the next
+// animation frame would spend one frame unlit — and in a background tab, where
+// rAF never runs, it would never light at all.
+function paintPickState() {
+  const s = t()
+  for (const [id, node] of trainNodes) {
+    const run = state.runs.find((item) => item.id === id)
+    const on = Boolean(run) && state.pickId === id
+    node.dataset.picked = on ? "1" : "0"
+    node.setAttribute("aria-pressed", on ? "true" : "false")
+    if (run) {
+      node.setAttribute("aria-label", `${network.name(run.dest, LANG)} · ${positionText(run)} · ${on ? s.pickExit : s.pickHint}`)
     }
   }
 }

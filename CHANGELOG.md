@@ -24,6 +24,7 @@
 - **L1（方案 A）頁尾缺 OSM 署名**（[assets/app.js](assets/app.js)、[assets/strings.js](assets/strings.js)）：補回「站間距離來自 © OpenStreetMap 貢獻者 · ODbL 1.0」與授權／NOTICE 連結，並為頁尾連結加樣式。
 - **L4 docs 內嘅 `file:///` 絕對路徑**（[docs/ALGORITHM.md](docs/ALGORITHM.md) 等）：改為倉庫相對路徑，避免他人 clone 後連結全部失效。
 - **淺色頁文字對比度（實測渲染取样發現）**（[assets/app.css](assets/app.css)）：`~HH:MM` 與「現在到站」用嘅 `--warn #d29922` / `--good #3fb950` 喺 `#f4f6f9` 只有 2.33 / 2.35:1，未達 AA。新增 `--warn-ink #7a5914` / `--good-ink #256c2f`（色相不變、只降亮度）俾文字與列車延遲描邊使用，暗色兩值維持原色（7.80 / 7.75）；`--muted` 淺色由 `#5d6b7c` 調至 `#546070`（喺選中欄底色上先至 3.93 → 4.62）。同時移除 `past`／`none` 嘅 `opacity`（改以 13 / 11.5 / 11 px 字級分層），並將選中欄底色由 `opacity: 0.55` 收細至 `0.16`——0.22 已經會令最深嘅墨色跌到 4.19。
+- **揀中高亮要等下一格動畫框先至反光**（[assets/app.js](assets/app.js)）：`data-pick` 由 `render()` 即時寫入，但列車圓點嘅 `data-picked` / `aria-pressed` / `aria-label` 原本只喺 `syncTrains()`（rAF 驅動）先設定，所以撳落去會有一格「欄位已經變、支車未亮」嘅閃爍；背景分頁 rAF 完全唔跑時更加會一直唔亮。抽出 `paintPickState()` 同時由 `render()` 同 `syncTrains()` 呼叫，令選中屬性同高亮喺撳落嗰個 task 內生效。
 - **狀態列_age_ 用本地經過時鐘**（[lib/mtr-feed.js](lib/mtr-feed.js) `fetchClockMs()`）：裝置校時唔會令「X 秒前更新」突然跳號。
 
 ### 文件
