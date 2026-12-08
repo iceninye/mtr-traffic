@@ -1,7 +1,7 @@
 // Offline shell for the diagram. Only same-origin GETs are cached; the MTR
 // feed is left alone so nothing stale is ever replayed while the network is up.
 
-const CACHE = "mtr-traffic-shell-v2"
+const CACHE = "mtr-traffic-shell-v3"
 const SHELL = [
   "./",
   "index.html",
@@ -10,6 +10,8 @@ const SHELL = [
   "assets/app.js",
   "assets/strings.js",
   "assets/helpers.js",
+  "assets/station-colors.js",
+  "assets/train-schedule.js",
   "assets/own-readings.js",
   "assets/icon.svg",
   "apple-touch-icon.png",

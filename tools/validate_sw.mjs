@@ -46,6 +46,6 @@ for (const p of manifestPaths) {
   if (rel !== "" && !existsSync(resolve(root, rel))) { console.error(`✗ site.webmanifest path ${p} does not exist`); failed += 1 }
 }
 const cache = sw.match(/const CACHE = "([^"]+)"/u)?.[1]
-if (cache !== "mtr-traffic-shell-v2") { console.error(`✗ cache name ${cache}`); failed += 1 }
+if (cache !== "mtr-traffic-shell-v3") { console.error(`✗ cache name ${cache}`); failed += 1 }
 if (failed) process.exit(1)
 console.log(`✓ service worker shell covers ${required.size} loaded files`)

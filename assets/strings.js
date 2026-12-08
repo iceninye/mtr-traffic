@@ -51,6 +51,32 @@ export const STRINGS = {
     shortLegend: "虛線圈＝短程車",
     colUp: "往屯門",
     colDown: "往烏溪沙",
+    // ------------------------------------------------- picking one train
+    // Tapping a train swaps both countdown columns for that train's own clock
+    // times. No train number is ever shown: MTR's running numbers are internal,
+    // so a selection is identified by direction, destination and position.
+    pickHint: "撳任何一架列車，兩欄即刻切換做佢嘅全綫到站時間",
+    pickTap: "撳列車＝佢嘅到站時間",
+    pickTitle: "已選列車 · 全綫到站時間",
+    pickExit: "返回全綫 ×",
+    pickGone: "該列車已離開服務，返回全綫視圖",
+    pickTo: (dest) => `往 ${dest}`,
+    pickShort: (dest) => `終到 ${dest} · 短程車`,
+    pickPast: (n, total) => `已過 ${n}/${total} 站`,
+    noReturn: "不設下程",
+    nextLegLabel: "下程",
+    srcBoard: "下程錨定港鐵實時班次",
+    srcCadence: "下程按該月台實測班距推算",
+    srcModel: "下程按行車模型推算",
+    tilde: (hhmm) => `~${hhmm}`,
+    tildeNote: "~＝按公開資料推算，非港鐵公佈時間",
+    dueSeen: "實測",
+    dueBoard: "港鐵",
+    dueModel: "推算",
+    // Station colours come from the Chinese Wikipedia infobox template; the
+    // full terms (CC BY-SA 4.0) are in NOTICE.md section 5.
+    wikiCredit: "車站顏色來自 維基百科（CC BY-SA 4.0）",
+    wikiCreditUrl: "https://zh.wikipedia.org/wiki/Template:%E6%B8%AF%E9%90%B5%E8%BB%8A%E7%AB%99%E9%A1%8F%E8%89%B2",
     // Rough OSM track distance only; the layout still uses the exact figure.
     hopLabel: (km) => `~${Math.max(1, Math.round(km))} km`,
   },
