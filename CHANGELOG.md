@@ -15,6 +15,7 @@
 - **圖例與頁尾文案**：圖例加入「撳列車＝佢嘅到站時間」提示；頁尾署名鏈成一列（港鐵 Next Train API · © OpenStreetMap 貢獻者 · ODbL 1.0 · 車站顏色來自 維基百科（CC BY-SA 4.0）· NOTICE）。
 - **`boardDueMs()` 開放俾外部重用**（[lib/tml-model.js](lib/tml-model.js)）：新模組直接沿用看板捨入規則，唔重寫一份；除此之外模型邏輯零改動。
 - **列車圓點可點性**（[assets/app.js](assets/app.js)、[assets/app.css](assets/app.css)）：每架車加透明命中圈（半徑 21 user units ≈ 42 px，同 `--row: 44px` 同數量級），並設 `role="button"`、`tabindex`、`aria-pressed` 與 `aria-label`，focus-visible 有描邊。
+- **頁尾免責聲明精簡**（[assets/strings.js](assets/strings.js)）：删去重複主語「本站」與「非港鐵官方即時定位」一句（同樣意思已喺 [`NOTICE.md`](NOTICE.md) 講明），保留 ⚠ 開頭與「概不承擔任何責任」；窄屏換行少一行。
 - **離線快取兩次提升**：`mtr-traffic-shell-v1 → v2 → v3`（v2 對應上一輪 `app.js` / `strings.js` / `sw.js` 改動，v3 對應本輪新增 `assets/station-colors.js` 與 `assets/train-schedule.js`）；[tools/validate_sw.mjs](tools/validate_sw.mjs) 期望名同步改 v3，並靠佢本身嘅 import 圖掃描確保新模組一定入 SHELL（漏檔即 FAIL）。
 
 ### 修復

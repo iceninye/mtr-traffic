@@ -38,7 +38,7 @@ export const STRINGS = {
     // served .md downloads in Safari and Chrome instead of rendering.
     noticeLabel: "NOTICE",
     noticeUrl: "https://github.com/iceninye/mtr-traffic/blob/main/NOTICE.md",
-    disclaimer: "⚠免責聲明：本站列車位置為演算法推算之模擬數據，非港鐵官方即時定位。資料僅供參考，本站概不承擔任何責任。",
+    disclaimer: "⚠免責聲明：列車位置為演算法推算之模擬數據，資料僅供參考，本站概不承擔任何責任。",
     gapTag: (sec) => `班距 +${sec}s`,
     // Day of week in Hong Kong; index = Date#getUTCDay of the HKT calendar day.
     weekday: ["星期日", "星期一", "星期二", "星期三", "星期四", "星期五", "星期六"],
