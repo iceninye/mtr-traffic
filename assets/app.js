@@ -1,0 +1,750 @@
+// Tuen Ma Line live diagram — open data only.
+//
+// The engine under lib/ chains the published next-train boards (MTR Next
+// Train API on data.gov.hk) into trains (mtr-estimate.js). lib/tml-model.js
+// places each train with a running-time model learned from the feed itself,
+// and lib/tml-motion.js keeps identities across snapshots and smooths
+// corrections. This file is only the view: one SVG with two tracks (up = to
+// Tuen Mun, down = to Wu Kai Sha), station spacing following track distance.
+// There is no timetable, duty, map or technical-data layer; see
+// docs/DECISIONS.md.
+
+import { readNotice, readSchedule } from "../lib/mtr-schedule.js"
+import { estimateTrains, setHopModel } from "../lib/mtr-estimate.js"
+import { createNetwork } from "../lib/mtr-network.js"
+import { createFeed } from "../lib/mtr-feed.js"
+import { createModel, measuredHeadways } from "../lib/tml-model.js"
+import { createTracker } from "../lib/tml-motion.js"
+import { createProxyFetch } from "../lib/mtr-proxy.js"
+import { STRINGS } from "./strings.js"
+import { escapeHtml, readPref, writePref } from "./helpers.js"
+import { ownReadings } from "./own-readings.js"
+
+// Chinese only.
+const LANG = "tc"
+const PAUSE_KEY = "mtr-traffic-paused"
+// Hop-time calibration learned from the feed, kept so a reload starts warm.
+const LEARN_KEY = "mtr-traffic-learned-v1"
+// The feed only re-reads a station once it is 20 s old, so refresh just after
+// that: every pass then reads all 27.
+const REFRESH_EVERY_MS = 20_500
+
+// Diagram geometry. Spacing between stations follows track distance, with a
+// floor so the shortest hops (0.75 km) still leave room for two-line labels.
+const PAD_TOP = 34
+const PAD_BOTTOM = 34
+const MIN_GAP = 62
+const PX_PER_KM = 24
+const TRACK_UP_X = 26
+const TRACK_DN_X = 56
+const NAME_X = 84
+const COL_W = 70
+const COL_GAP = 4
+const TRAIN_R = 9
+const TRAIN_SPACING = 21
+const MAX_TTNT = 3
+// Only trains whose gap to the one in front is this much longer than the
+// line's measured headway get a tag.
+const GAP_SHOW_SEC = 60
+// A headway at or under this is a busy service (4 minutes).
+const BUSY_HEADWAY_SEC = 240
+const BUILD = { version: "0.1.0", commit: "dev" }
+
+const COLORS = { UP: "var(--up)", DOWN: "var(--down)" }
+
+// Interchanges, coloured as on the public MTR system map.
+const INTERCHANGE = {
+  MEF: [["TWL", "#E2231A"]],
+  NAC: [["TCL", "#F7943E"]],
+  ETS: [["TWL", "#E2231A"]],
+  HUH: [["EAL", "#5EB6E4"]],
+  HOM: [["KTL", "#00AB4E"]],
+  DIH: [["KTL", "#00AB4E"]],
+  TAW: [["EAL", "#5EB6E4"]],
+}
+const TUNNEL = { from: "KSR", to: "TWW", name: "大欖隧道" }
+
+const els = {
+  title: document.getElementById("title"),
+  sub: document.getElementById("sub"),
+  clock: document.getElementById("clock"),
+  pulse: document.getElementById("pulse"),
+  statusText: document.getElementById("status-text"),
+  statusCounts: document.getElementById("status-counts"),
+  period: document.getElementById("period"),
+  periodText: document.getElementById("period-text"),
+  alert: document.getElementById("alert"),
+  svg: document.getElementById("diagram"),
+  pauseBtn: document.getElementById("pause-btn"),
+  colLegend: document.getElementById("col-legend"),
+  foot: document.getElementById("foot"),
+}
+
+const state = {
+  paused: readPref(PAUSE_KEY) === "1",
+  runs: [],
+  data: null,
+  loadedAtMs: 0,
+  stationCount: 0,
+  status: "loading",
+  // The last refresh threw before reading anything (an app bug, not the feed).
+  crashed: false,
+  // Board reading -> id of the drawn train it belongs to (ownReadings).
+  owners: null,
+  // Median headway in seconds per direction, from the boards.
+  measured: {},
+}
+
+let network = null
+let model = null
+let tracker = null
+let feed = null
+let feedProxy = ""
+let order = []
+let stationY = new Map()
+let trainNodes = new Map()
+
+const t = () => STRINGS[LANG]
+
+/* ------------------------------------------------------------------ data */
+
+async function boot() {
+  const [netJson, track, config] = await Promise.all([
+    fetchJson("data/tml-network.json"),
+    fetchJson("data/tml-track.json").catch(() => null),
+    // Optional settings (data/config.json): feedProxy, see worker/README.md.
+    fetchJson("data/config.json").catch(() => ({})),
+  ])
+  feedProxy = typeof config?.feedProxy === "string" && /^https:\/\//.test(config.feedProxy) ? config.feedProxy : ""
+  network = createNetwork(netJson)
+  model = createModel(netJson, track)
+  try {
+    model.importLearned(JSON.parse(readPref(LEARN_KEY) ?? "null"))
+  } catch {
+    // A corrupt saved calibration is simply ignored; it relearns in minutes.
+  }
+  tracker = createTracker(model)
+  order = model.order
+  // Chain board readings with the model's gap (dwell + run) per hop.
+  setHopModel((from, to) => model.arrivalGapMinutes(from, to))
+  feed = makeFeed()
+
+  applyStrings()
+  buildDiagram()
+  wireControls()
+  render()
+
+  await refresh(true)
+  requestAnimationFrame(loop)
+  // Nothing to repaint while the tab is hidden (saves battery); the visibilitychange
+  // handler repaints at once when the page comes back.
+  setInterval(() => { if (!document.hidden) paintClock() }, 250)
+  // Countdowns age between feed reads: a "now" reading clears once its train leaves.
+  setInterval(() => { if (!document.hidden) render() }, 1000)
+}
+
+function makeFeed() {
+  // With a feedProxy the 27 station reads share one request; the proxy falls
+  // back to reading data.gov.hk directly whenever it fails.
+  const fetchImpl = feedProxy ? createProxyFetch({ proxyUrl: feedProxy }) : undefined
+  return createFeed(network, { readSchedule, readNotice, estimateTrains, lang: LANG, ...(fetchImpl ? { fetchImpl } : {}) })
+}
+
+async function fetchJson(url) {
+  const response = await fetch(url)
+  if (!response.ok) throw new Error(`${url}: ${response.status}`)
+  return response.json()
+}
+
+// One refresh chain, never overlapping. After a failure it retries sooner
+// and backs off (5, 10, 20, 30 s) instead of waiting out the normal interval.
+const RETRY_MS = [5_000, 10_000, 20_000, 30_000]
+// Boards older than this mean the latest reads failed; the trains keep
+// moving on the model, but the status says the data is behind.
+const STALE_AFTER_MS = 45_000
+let refreshTimer = 0
+let inFlight = null
+let failStreak = 0
+
+function scheduleRefresh(delay) {
+  clearTimeout(refreshTimer)
+  state.nextRefreshAt = Date.now() + delay
+  refreshTimer = setTimeout(() => refresh(false), delay)
+}
+
+function refresh(first) {
+  if (state.paused) return Promise.resolve()
+  if (inFlight) return inFlight
+  inFlight = runRefresh(first).finally(() => {
+    inFlight = null
+    if (state.paused) return
+    if (state.status === "ok") {
+      failStreak = 0
+      scheduleRefresh(REFRESH_EVERY_MS)
+    } else {
+      scheduleRefresh(RETRY_MS[Math.min(failStreak, RETRY_MS.length - 1)])
+      failStreak += 1
+    }
+  })
+  return inFlight
+}
+
+async function runRefresh(first) {
+  if (first) setStatus("loading")
+  const at = Date.now()
+  try {
+    await feed.refresh(at)
+    const snapshot = feed.snapshot(at)
+    state.crashed = false
+    // An explicit MTR suspension notice outranks cached boards and a generic
+    // stale/network status: stop every train at once.
+    if (feed.notice) {
+      tracker?.clear()
+      state.runs = []
+      setStatus("notice")
+      render()
+      return
+    }
+    if (!snapshot.ok) {
+      // Nothing usable at all. Keep whatever was on screen.
+      setStatus(state.data ? "stale" : "error")
+      return
+    }
+    state.data = snapshot
+    state.loadedAtMs = feed.newestAt || Date.now()
+    state.stationCount = feed.stationCount
+    placeTrains(snapshot, Date.now())
+    state.runs = tracker.frame(Date.now())
+    setStatus(Date.now() - state.loadedAtMs > STALE_AFTER_MS ? "stale" : "ok")
+    render()
+    // Draw now as well: animation frames do not run in a background tab.
+    syncTrains()
+  } catch (error) {
+    console.warn("refresh failed", error)
+    // Before any data this would read as "can't reach"; say it is the app.
+    state.crashed = true
+    setStatus(feed?.notice ? "notice" : state.data ? "stale" : "error")
+  }
+}
+
+// Chain this snapshot's readings into trains, hand them to the tracker, and
+// let the model learn from the chains.
+function placeTrains(snapshot, now) {
+  const readings = []
+  for (const o of snapshot.observations ?? []) {
+    const ks = model.km(o.station)
+    const kd = model.km(o.dest)
+    if (ks == null || kd == null || ks === kd) continue
+    readings.push({ station: o.station, dir: kd > ks ? "DOWN" : "UP", dueAt: o.dueAt })
+  }
+  state.measured = measuredHeadways(readings)
+
+  const fallback = (snapshot.observations ?? []).length
+    ? estimateTrains(network.routes_(), snapshot.observations, network.point.bind(network)).map((train) => ({
+      ...train,
+      observedAtMs: train.observedAt,
+      dueAtMs: train.dueAt,
+    }))
+    : []
+  tracker.update({ fallback, headwayOf: (dir) => state.measured[dir] }, now)
+
+  // The model learns per-direction corrections from the chains.
+  if (fallback.length) {
+    model.learn(fallback)
+    writePref(LEARN_KEY, JSON.stringify(model.exportLearned()))
+  }
+  state.owners = ownReadings(snapshot.boards ?? [], tracker.runs, now)
+}
+
+/* ----------------------------------------------------------------- status */
+
+function setStatus(kind) {
+  // A refresh already in flight when Pause was pressed must not repaint "live".
+  if (state.paused && kind !== "paused") return
+  state.status = kind
+  els.pulse.dataset.state = kind === "ok" ? "live" : kind === "stale" ? "loading" : kind === "notice" ? "error" : kind
+}
+
+function buildCommitMarkup() {
+  if (!/^[0-9a-f]{7,40}$/i.test(BUILD.commit)) return "dev"
+  return `<a href="https://github.com/iceninye/mtr-traffic/commit/${BUILD.commit}" title="${BUILD.commit}">${BUILD.commit.slice(0, 7)}</a>`
+}
+
+function applyStrings() {
+  const s = t()
+  els.title.textContent = s.title
+  els.sub.textContent = s.sub
+  els.pauseBtn.textContent = state.paused ? s.resume : s.pause
+  els.pauseBtn.setAttribute("aria-pressed", String(state.paused))
+  els.colLegend.innerHTML =
+    `<span class="lg-tracks"><i class="tri up" aria-hidden="true"></i><i class="tri down" aria-hidden="true"></i>` +
+    `<em>${s.shortLegend}</em></span>` +
+    `<span class="lg-col up" title="${s.toTum}">${s.colUp}</span><span class="lg-col down" title="${s.toWks}">${s.colDown}</span>`
+  els.foot.innerHTML =
+    `<p>${s.source}</p><p>${s.disclaimer}</p>` +
+    `<p id="build">v${BUILD.version} · commit ${buildCommitMarkup()}</p>`
+  paintClock()
+}
+
+// Why the last pass got nothing, for the "can't reach" line.
+function failureReason(s) {
+  if (state.crashed) return s.feedWhy.app
+  const why = feed?.problem
+  return why ? (s.feedWhy[why] ?? why) : ""
+}
+
+// Day of week of the Hong Kong calendar day (UTC+8, no daylight saving).
+function hkWeekday(ms) {
+  return new Date(ms + 8 * 3_600_000).getUTCDay()
+}
+
+// The line's headway now, in seconds: the median of the two directions'
+// measured headways (either one when only one is known).
+function lineHeadway() {
+  const values = [state.measured?.UP, state.measured?.DOWN].filter((v) => Number.isFinite(v) && v > 0).sort((a, b) => a - b)
+  if (!values.length) return null
+  return values.length === 1 ? values[0] : (values[0] + values[1]) / 2
+}
+
+function paintClock() {
+  const s = t()
+  const now = Date.now()
+  els.clock.querySelector("b").textContent = new Date(now).toLocaleTimeString("en-GB", { timeZone: "Asia/Hong_Kong", hour12: false })
+  let up = 0
+  let down = 0
+  for (const run of state.runs) run.dir === "UP" ? (up += 1) : (down += 1)
+  const counts = state.data ? [s.trainsDir(up, down), s.stations(state.stationCount)] : []
+  const age = Math.max(0, Math.round((now - state.loadedAtMs) / 1000))
+  const retryIn = Math.max(0, Math.ceil(((state.nextRefreshAt ?? now) - now) / 1000))
+  const offline = typeof navigator !== "undefined" && navigator.onLine === false
+  // Turn "updated Ns ago" into the stale warning as soon as it is, not at the next refresh.
+  if (state.status === "ok" && age * 1000 > STALE_AFTER_MS) setStatus("stale")
+  els.statusText.textContent = state.paused
+    ? s.paused
+    : state.status === "loading"
+      ? s.loading
+      : state.status === "notice"
+        ? s.mtrPaused(retryIn)
+        : state.status === "error"
+          ? (offline ? s.offline : s.feedDown(retryIn, failureReason(s)))
+          : state.status === "stale"
+            ? (offline ? s.offline : s.stale(age, retryIn))
+            : s.updated(age)
+  els.statusCounts.textContent = counts.join(" · ")
+  paintPeriod(now, s)
+}
+
+// The header line: "星期X · 繁忙/非繁忙 · 班距約 N 分". The headway is measured
+// live from the open feed; busy means 4 minutes or less. Nothing is shown
+// until the first snapshot has arrived.
+function paintPeriod(now, s) {
+  let text = ""
+  let peak = false
+  if (state.data) {
+    const day = s.weekday[hkWeekday(now)]
+    const headway = lineHeadway()
+    if (headway) {
+      peak = headway <= BUSY_HEADWAY_SEC
+      const mins = Math.round((headway / 60) * 10) / 10
+      text = `${day} · ${peak ? s.peak : s.offPeak} · ${s.headway(mins)}`
+    } else {
+      text = `${day} · ${state.runs.length ? s.lastTrains : s.offService}`
+    }
+  }
+  if (els.periodText.textContent !== text) els.periodText.textContent = text
+  els.period.dataset.peak = peak ? "1" : "0"
+  els.period.title = text ? s.headwayNote : ""
+  els.period.hidden = !text
+}
+
+/* ---------------------------------------------------------------- diagram */
+
+const SVG_NS = "http://www.w3.org/2000/svg"
+
+function make(tag, attrs = {}, text) {
+  const node = document.createElementNS(SVG_NS, tag)
+  for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, String(v))
+  if (text != null) node.textContent = text
+  return node
+}
+
+function layoutStations() {
+  stationY = new Map()
+  let y = PAD_TOP
+  order.forEach((code, index) => {
+    if (index > 0) {
+      const gapKm = model.km(code) - model.km(order[index - 1])
+      y += Math.max(MIN_GAP, gapKm * PX_PER_KM)
+    }
+    stationY.set(code, y)
+  })
+  return y
+}
+
+// Display y for a kilometre on the line: linear inside each hop.
+function yForKm(km) {
+  let i = 0
+  while (i < order.length - 2 && model.km(order[i + 1]) < km) i += 1
+  const a = order[i]
+  const b = order[i + 1]
+  const ka = model.km(a)
+  const kb = model.km(b)
+  const f = kb === ka ? 0 : Math.min(1, Math.max(0, (km - ka) / (kb - ka)))
+  return stationY.get(a) + (stationY.get(b) - stationY.get(a)) * f
+}
+
+function buildDiagram() {
+  const measured = els.svg.getBoundingClientRect().width
+  // A hidden pane measures 0; rebuilding then would bake in the fallback width.
+  if (measured === 0) return
+  const s = t()
+  const width = Math.max(300, Math.round(measured))
+  const lastY = layoutStations()
+  const height = lastY + PAD_BOTTOM
+  els.svg.setAttribute("viewBox", `0 0 ${width} ${height}`)
+  els.svg.setAttribute("height", String(height))
+  els.svg.replaceChildren()
+
+  const firstY = stationY.get(order[0])
+  const dnColX = width - 4 - COL_W
+  const upColX = dnColX - COL_GAP - COL_W
+
+  const defs = make("defs")
+  // User-space region: a vertical line has a zero-width bounding box, so the
+  // default percentage region would clip its glow to nothing.
+  const filter = make("filter", { id: "dg-glow", filterUnits: "userSpaceOnUse", x: -60, y: -60, width: width + 120, height: height + 120 })
+  filter.append(make("feGaussianBlur", { stdDeviation: 4 }))
+  defs.append(filter)
+  els.svg.append(defs)
+
+  const base = make("g")
+  // Column panels behind the countdowns.
+  base.append(
+    make("rect", { x: upColX, y: 6, width: COL_W, height: height - 12, rx: 8, class: "dg-col up" }),
+    make("rect", { x: dnColX, y: 6, width: COL_W, height: height - 12, rx: 8, class: "dg-col down" }),
+  )
+
+  // Hop annotations: rough distance, tunnel name on the long one.
+  for (let i = 0; i < order.length - 1; i += 1) {
+    const a = order[i]
+    const b = order[i + 1]
+    const hop = model.hop(a, b)
+    const mid = (stationY.get(a) + stationY.get(b)) / 2
+    base.append(make("text", { x: NAME_X, y: mid, class: "dg-hop" }, s.hopLabel(hop.km)))
+    if (a === TUNNEL.from && b === TUNNEL.to) {
+      base.append(make("text", { x: NAME_X, y: mid + 16, class: "dg-tunnel-label" }, TUNNEL.name))
+    }
+  }
+
+  // Two tracks, casing under colour. Plain coloured tracks; only the trains glow.
+  for (const [x, dir] of [[TRACK_UP_X, "up"], [TRACK_DN_X, "down"]]) {
+    base.append(
+      make("line", { x1: x, y1: firstY, x2: x, y2: lastY, class: "dg-track-casing" }),
+      make("line", { x1: x, y1: firstY, x2: x, y2: lastY, class: `dg-track ${dir}` }),
+    )
+  }
+  // Direction chevrons along each track, a few per screen.
+  for (let y = firstY + 40; y < lastY - 20; y += 180) {
+    base.append(
+      make("path", { d: `M${TRACK_UP_X - 4} ${y + 3} L${TRACK_UP_X} ${y - 2} L${TRACK_UP_X + 4} ${y + 3}`, class: "dg-chev" }),
+      make("path", { d: `M${TRACK_DN_X - 4} ${y - 3} L${TRACK_DN_X} ${y + 2} L${TRACK_DN_X + 4} ${y - 3}`, class: "dg-chev" }),
+    )
+  }
+
+  const rows = make("g")
+  for (const code of order) {
+    const y = stationY.get(code)
+    const group = make("g", { class: "dg-row", "data-code": code })
+    group.append(make("rect", { x: 0, y: y - 22, width, height: 44, class: "dg-row-bg" }))
+    // Station: one capsule across both tracks, like a platform.
+    group.append(make("rect", { x: TRACK_UP_X - 9, y: y - 7, width: TRACK_DN_X - TRACK_UP_X + 18, height: 14, rx: 7, class: "dg-station" }))
+    const primary = network.name(code, LANG)
+    const secondary = network.name(code, "en")
+    group.append(
+      make("text", { x: NAME_X, y: y - 5, class: "dg-name" }, primary),
+      make("text", { x: NAME_X, y: y + 11, class: "dg-name-2" }, secondary),
+    )
+    // Interchange tags sit beside the Chinese name, which is always short.
+    const tagX = NAME_X + approxWidth(primary, 15.5) + 6
+    const tagY = y - 5
+    ;(INTERCHANGE[code] ?? []).forEach(([line, color], k) => {
+      const x = tagX + k * 34
+      group.append(
+        make("rect", { x, y: tagY - 7.5, width: 30, height: 15, rx: 4, fill: color, class: "dg-xfer" }),
+        make("text", { x: x + 15, y: tagY + 0.5, class: "dg-xfer-text" }, line),
+      )
+    })
+    group.append(
+      make("text", { x: upColX + COL_W / 2, y: y + 1, class: "dg-ttnt" }),
+      make("text", { x: dnColX + COL_W / 2, y: y + 1, class: "dg-ttnt" }),
+    )
+    rows.append(group)
+  }
+
+  els.svg.append(base, rows, make("g", { id: "train-layer" }))
+  // Long English names would run into the countdown columns: shrink to fit.
+  const room = upColX - 8 - NAME_X
+  for (const node of els.svg.querySelectorAll(".dg-name, .dg-name-2, .dg-hop, .dg-tunnel-label")) {
+    const textWidth = node.getComputedTextLength()
+    if (textWidth > room) {
+      const size = parseFloat(getComputedStyle(node).fontSize)
+      node.style.fontSize = `${Math.max(9, Math.floor(size * (room / textWidth) * 10) / 10)}px`
+      if (node.getComputedTextLength() > room) node.setAttribute("textLength", String(room))
+      if (node.getComputedTextLength() > room) node.setAttribute("lengthAdjust", "spacingAndGlyphs")
+    }
+  }
+  trainNodes = new Map()
+  render()
+}
+
+function approxWidth(text, perChar) {
+  return [...text].length * perChar
+}
+
+// A 0-minute reading ("now") only says the train is due; the board is read every
+// ~20 s and kept up to 3 min when a read fails, so it can outlive the train.
+// Drop it once the train has left, by the same clock the estimator uses: an
+// arrival reading leaves after the stop (ARRIVAL_STOP_MS, as
+// lib/mtr-estimate.js), a published departure leaves at its time. A read
+// younger than FRESH_READ_MS is MTR saying the train is still there (a long
+// dwell at a busy station keeps its board at 0 past the due clock), so it
+// always stays.
+const ARRIVAL_STOP_MS = 30_000
+const FRESH_READ_MS = 30_000
+function hasLeft(train, now, readAt) {
+  if (train.ttnt > 0 || !Number.isFinite(train.dueAt)) return false
+  if (Number.isFinite(readAt) && now - readAt <= FRESH_READ_MS) return false
+  return now > train.dueAt + (train.timeType === "D" || train.source === "+" ? 0 : ARRIVAL_STOP_MS)
+}
+
+// A reading's minutes are those of the moment it was read. Age them to now from
+// the due clock (never upwards), so a board kept after a failed read counts
+// down instead of freezing, and reaches "now" and then leaves on time.
+function agedTrain(train, now) {
+  if (!(train.ttnt > 0) || !Number.isFinite(train.dueAt)) return train
+  const left = Math.max(0, Math.ceil((train.dueAt - now) / 60_000))
+  return left < train.ttnt ? { ...train, ttnt: left } : train
+}
+
+// A "now" reading also goes as soon as the dot of the train it belongs to
+// starts to pull out of the platform, even from a fresh read: MTR keeps a
+// departed train at 0 until its board refreshes, and each board is read
+// every ~20 s, so the board trails the departure by up to a minute. The dot
+// decides, whatever the board's lag. Readings no drawn train claims fall
+// back to hasLeft's clock.
+const LEAVE_KM = 0.005
+function dotLeft(raw, train, station) {
+  if (train.ttnt > 0) return false
+  const id = state.owners?.get(raw)
+  const run = id ? state.runs.find((item) => item.id === id) : null
+  if (!run || !Number.isFinite(run.km)) return false
+  const at = model.km(station)
+  return run.dir === "DOWN" ? run.km > at + LEAVE_KM : run.km < at - LEAVE_KM
+}
+
+function boardTrains(board, dir, now = Date.now()) {
+  return (board?.trains ?? [])
+    .map((raw) => [raw, agedTrain(raw, now)])
+    .filter(([raw, train]) => !hasLeft(train, now, board?.observedAt) && !dotLeft(raw, train, board.station) && (dir === "DOWN" ? model.km(train.dest) > model.km(board.station) : model.km(train.dest) < model.km(board.station)))
+    .map(([, train]) => train)
+}
+
+function render() {
+  if (!network || !model) return
+  const s = t()
+  const boards = new Map()
+  for (const board of state.data?.boards ?? []) boards.set(board.station, board)
+
+  let delayed = 0
+  const notices = new Set()
+  for (const group of els.svg.querySelectorAll(".dg-row")) {
+    const code = group.dataset.code
+    const [upNode, dnNode] = group.querySelectorAll(".dg-ttnt")
+    const board = boards.get(code)
+    if (board?.message) notices.add(board.message)
+    for (const [node, dir, terminus] of [[upNode, "UP", code === "TUM"], [dnNode, "DOWN", code === "WKS"]]) {
+      if (terminus) {
+        node.textContent = s.terminus
+        node.dataset.tone = "none"
+        continue
+      }
+      const list = boardTrains(board, dir)
+      for (const train of list) if (train.delay) delayed += 1
+      const shown = list.slice(0, MAX_TTNT).map((train) => (train.ttnt <= 0 ? s.due : String(train.ttnt)))
+      node.textContent = shown.length ? shown.join("\u2002") : "—"
+      const first = list[0]
+      node.dataset.tone = !first ? "none" : first.ttnt <= 0 ? "now" : first.ttnt <= 3 ? "soon" : "far"
+    }
+  }
+
+  const posted = feed?.notice
+  if (posted) {
+    const more = posted.url ? ` <a href="${escapeHtml(posted.url)}" target="_blank" rel="noopener">${s.noticeMore}</a>` : ""
+    showAlert(`<b>${s.mtrNotice}</b> ${escapeHtml(posted.message || s.mtrNoticeNone)}${more}`)
+  } else if (notices.size > 0) {
+    showAlert(`<b>${s.notice}</b> ${[...notices].map(escapeHtml).join(" · ")}`)
+  } else if (delayed > 0) {
+    showAlert(`<b>${s.delayNote}</b>`)
+  } else {
+    showAlert("")
+  }
+  paintClock()
+}
+
+// The banner repaints every second; rewrite it only when it changes, so a
+// tap on its link is not lost to a replaced node.
+let alertHtml = null
+function showAlert(html) {
+  if (html === alertHtml) return
+  alertHtml = html
+  els.alert.dataset.show = html ? "1" : "0"
+  els.alert.innerHTML = html
+}
+
+/* ------------------------------------------------------------- animation */
+
+function isShortTrip(run) {
+  return run.dest !== "TUM" && run.dest !== "WKS"
+}
+
+function positionText(run) {
+  const s = t()
+  const pos = run.pos
+  const name = (code) => network.name(code, LANG)
+  if (pos.phase === "run") return s.running(name(pos.from), name(pos.to))
+  if (pos.phase === "dwell") return s.dwelling(name(pos.from))
+  if (pos.phase === "wait") return s.waiting(name(pos.from))
+  return s.arrived(name(pos.from))
+}
+
+function syncTrains() {
+  const layer = els.svg.querySelector("#train-layer")
+  if (!layer || stationY.size === 0) return
+  const seen = new Set()
+
+  // Trains bunch outside busy stations; nudge them along their own track so
+  // every chip stays readable and on the line it belongs to.
+  for (const dir of ["UP", "DOWN"]) {
+    const items = state.runs
+      .filter((run) => run.dir === dir)
+      .map((run) => ({ run, y: yForKm(run.km) }))
+      .sort((a, b) => a.y - b.y)
+    for (let i = 1; i < items.length; i += 1) {
+      if (items[i].y - items[i - 1].y < TRAIN_SPACING) items[i].y = items[i - 1].y + TRAIN_SPACING
+    }
+    for (const { run, y } of items) {
+      const x = dir === "UP" ? TRACK_UP_X : TRACK_DN_X
+      seen.add(run.id)
+      let node = trainNodes.get(run.id)
+      if (!node) {
+        node = make("g", { class: "dg-train", role: "img", "data-dir": dir })
+        node.append(
+          make("circle", { r: TRAIN_R + 7, class: "dg-train-glow", filter: "url(#dg-glow)" }),
+          make("circle", { r: TRAIN_R + 6, class: "dg-train-halo" }),
+          make("circle", { r: TRAIN_R, class: "dg-train-body", fill: COLORS[dir] }),
+          make("path", { d: dir === "UP" ? "M-4 2.5 L0 -3.5 L4 2.5 Z" : "M-4 -2.5 L0 3.5 L4 -2.5 Z", class: "dg-train-arrow" }),
+          make("g", { class: "dg-late" }),
+        )
+        layer.append(node)
+        trainNodes.set(run.id, node)
+      }
+      node.setAttribute("transform", `translate(${x} ${y.toFixed(1)})`)
+      node.dataset.delay = run.delay ? "1" : "0"
+      node.dataset.short = isShortTrip(run) ? "1" : "0"
+      node.dataset.phase = run.pos.phase
+      node.dataset.level = String(lateLevel(run))
+      paintLateTag(node, run)
+      node.setAttribute("aria-label", `${network.name(run.dest, LANG)} · ${positionText(run)}`)
+    }
+  }
+
+  for (const [id, node] of trainNodes) {
+    if (!seen.has(id)) {
+      node.remove()
+      trainNodes.delete(id)
+    }
+  }
+}
+
+function isLate(run) {
+  return (run.late?.sec ?? 0) >= GAP_SHOW_SEC
+}
+
+// 0 normal, 3 the gap to the train in front is long (yellow).
+function lateLevel(run) {
+  return isLate(run) ? 3 : 0
+}
+
+function lateText(run) {
+  return isLate(run) ? t().gapTag(run.late.sec) : ""
+}
+
+// A small tag above a train whose gap to the one in front is 60 s or more
+// longer than the line's measured headway.
+function paintLateTag(node, run) {
+  const tag = node.querySelector(".dg-late")
+  const text = lateText(run)
+  if (tag.dataset.text === text) return
+  tag.dataset.text = text
+  tag.replaceChildren()
+  if (!text) return
+  const w = text.length * 5.4 + 10
+  const y = -TRAIN_R - 10
+  tag.append(
+    make("rect", { x: -w / 2, y: y - 7, width: w, height: 14, rx: 7, class: "dg-late-bg" }),
+    make("text", { x: 0, y: y + 0.5, class: "dg-late-text" }, text),
+  )
+}
+
+function loop() {
+  requestAnimationFrame(loop)
+  if (!state.paused) state.runs = tracker.frame(Date.now())
+  syncTrains()
+}
+
+/* --------------------------------------------------------------- controls */
+
+function wireControls() {
+  els.pauseBtn.addEventListener("click", () => {
+    state.paused = !state.paused
+    writePref(PAUSE_KEY, state.paused ? "1" : "0")
+    els.pauseBtn.textContent = state.paused ? t().resume : t().pause
+    els.pauseBtn.setAttribute("aria-pressed", String(state.paused))
+    // With nothing read yet (opened paused, or MTR withholding data), "ok"
+    // would age from 0 and show decades-old data until the refresh lands.
+    setStatus(state.paused ? "paused" : state.data ? "ok" : "loading")
+    if (!state.paused) refresh(false)
+  })
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) return
+    render()
+    refresh(false)
+  })
+  window.addEventListener("online", () => refresh(false))
+  // Rebuild when the diagram's width changes, including the first time it
+  // gets one: a pane that was hidden at load measures 0 and builds nothing.
+  let resizeTimer = 0
+  let builtWidth = 0
+  const onWidth = (width) => {
+    if (width === 0 || Math.abs(width - builtWidth) < 1) return
+    clearTimeout(resizeTimer)
+    resizeTimer = setTimeout(() => {
+      builtWidth = width
+      buildDiagram()
+    }, builtWidth === 0 ? 0 : 180)
+  }
+  if ("ResizeObserver" in window) {
+    new ResizeObserver((entries) => onWidth(Math.round(entries[0].contentRect.width))).observe(els.svg)
+  } else {
+    window.addEventListener("resize", () => onWidth(Math.round(els.svg.getBoundingClientRect().width)))
+  }
+  if ("serviceWorker" in navigator) {
+    navigator.serviceWorker.register("sw.js").catch(() => {})
+  }
+}
+
+boot().catch((error) => {
+  console.error(error)
+  setStatus("error")
+  els.statusText.textContent = String(error?.message ?? error)
+})

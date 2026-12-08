@@ -1,0 +1,30 @@
+# 資料格式與來源說明
+
+`mtr-traffic` 的 `data/` 目錄只包含三個公開／開源靜態設定檔，**完全不含任何港鐵內部時間表、Duty Sheet、運行時間或設施資料**。
+
+## 1. `data/tml-network.json`
+
+抽取並精簡自開源專案 [hk-traffic-intelligence](https://github.com/keithligh/hk-traffic-intelligence)（MIT）：
+
+- `stations`：屯馬綫 27 個車站代碼（`TUM` 至 `WKS`）嘅中英文名稱（`tc`、`en`）與經緯度（`lat`、`lng`）。
+- `routes`：兩條方向路徑 `TML-DT`（屯門 → 烏溪沙）與 `TML-UT`（烏溪沙 → 屯門）。
+- 已移除非本站使用之 `places` 等附屬資料。
+
+## 2. `data/tml-track.json`
+
+由 [tools/build_data.py](file:///home/antigravity/iceninye/mtr-traffic/tools/build_data.py) 從 OpenStreetMap Overpass API 讀取 relation `6102298`（港鐵屯馬綫下行，ODbL 1.0）生成：
+
+- `lengthM`：全線軌距總長（約 `56261.5` 公尺 / `56.26 km`）。
+- `stations[code]`：僅保留 `along`（距離屯門站之軌距公尺數）與 `offset`（站點座標至軌道之垂直距離）。
+- **展示方式**：前端介面使用 `~${Math.max(1, Math.round(km))} km` 顯示概略公里數（例如 `1.97 km` 顯示為 `~2 km`），SVG 版面佈局與加減速計算則沿用 `along` 公尺數。
+
+## 3. `data/config.json`
+
+靜態設定檔：
+
+- `feedProxy`：可選嘅 Cloudflare Worker 邊緣快取網址（預設 `""`，即瀏覽器直接向 `rt.data.gov.hk` 查詢 27 個站）。
+
+## 4. 瀏覽器本地儲存（`localStorage`）
+
+- `mtr-traffic-paused`：記錄用戶是否暫停更新（`"1"` / `"0"`）。
+- `mtr-traffic-learned-v1`：儲存由公開 API 學到嘅各方向站間行車時間修正（`{ "FROM>TO": { sum, n } }`），供重新載入頁面時暖啟動。

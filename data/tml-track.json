@@ -1,0 +1,115 @@
+{
+ "line": "TML",
+ "source": "OpenStreetMap relation 6102298 (down direction), ODbL. Built by tools/build_data.py.",
+ "lengthM": 56261.5,
+ "stations": {
+  "TUM": {
+   "along": 0,
+   "offset": 50.5
+  },
+  "SIH": {
+   "along": 1967.2,
+   "offset": 21.6
+  },
+  "TIS": {
+   "along": 6933.7,
+   "offset": 13.4
+  },
+  "LOP": {
+   "along": 9254.3,
+   "offset": 2.3
+  },
+  "YUL": {
+   "along": 10303.8,
+   "offset": 1.3
+  },
+  "KSR": {
+   "along": 13825.4,
+   "offset": 20.3
+  },
+  "TWW": {
+   "along": 22748,
+   "offset": 10.9
+  },
+  "MEF": {
+   "along": 27208.9,
+   "offset": 85.8
+  },
+  "NAC": {
+   "along": 29507.7,
+   "offset": 24.6
+  },
+  "AUS": {
+   "along": 32274.4,
+   "offset": 2.7
+  },
+  "ETS": {
+   "along": 33920.5,
+   "offset": 124.9
+  },
+  "HUH": {
+   "along": 35055.9,
+   "offset": 33.7
+  },
+  "HOM": {
+   "along": 35965.8,
+   "offset": 3.7
+  },
+  "TKW": {
+   "along": 36967.7,
+   "offset": 4.9
+  },
+  "SUW": {
+   "along": 38129.9,
+   "offset": 149.1
+  },
+  "KAT": {
+   "along": 39202.7,
+   "offset": 3.6
+  },
+  "DIH": {
+   "along": 40427.5,
+   "offset": 32.1
+  },
+  "HIK": {
+   "along": 44862.1,
+   "offset": 1.9
+  },
+  "TAW": {
+   "along": 46197.3,
+   "offset": 41.7
+  },
+  "CKT": {
+   "along": 47024.9,
+   "offset": 9.1
+  },
+  "STW": {
+   "along": 47958.3,
+   "offset": 8.7
+  },
+  "CIO": {
+   "along": 49110.7,
+   "offset": 7.9
+  },
+  "SHM": {
+   "along": 49811.9,
+   "offset": 13.9
+  },
+  "TSH": {
+   "along": 52691.6,
+   "offset": 0.2
+  },
+  "HEO": {
+   "along": 53811.3,
+   "offset": 9.4
+  },
+  "MOS": {
+   "along": 54877.3,
+   "offset": 21.5
+  },
+  "WKS": {
+   "along": 56261.5,
+   "offset": 20.9
+  }
+ }
+}

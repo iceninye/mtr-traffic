@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="zh-HK">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark light">
+<meta name="theme-color" content="#070b14">
+<meta name="description" content="屯馬綫列車動態圖 — 只用港鐵公開到站倒數推算列車位置，27 站實時班次。Tuen Ma Line live train diagram, estimated from MTR open arrival countdowns only.">
+<title>屯馬綫列車動態圖 · Tuen Ma Line Live</title>
+<link rel="stylesheet" href="assets/app.css">
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-title" content="屯馬綫動態圖">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="manifest" href="/site.webmanifest">
+</head>
+<body>
+<div class="app">
+
+  <header class="top">
+    <div class="top-row">
+      <div class="brand">
+        <div class="brand-text">
+          <h1 id="title">屯馬綫列車動態圖</h1>
+          <small id="sub">Tuen Ma Line · 實時推算</small>
+        </div>
+      </div>
+      <div class="clock" id="clock"><b>--:--:--</b><span>HKT</span></div>
+    </div>
+
+    <div class="status">
+      <span class="pulse" id="pulse" data-state="loading" aria-hidden="true"></span>
+      <span id="status-text">載入中…</span>
+      <span class="sep" aria-hidden="true">·</span>
+      <span id="status-counts"></span>
+    </div>
+    <div class="period" id="period" data-peak="0" hidden><span id="period-text"></span></div>
+
+    <div class="controls">
+      <span class="spacer"></span>
+      <button type="button" class="btn" id="pause-btn" aria-pressed="false">暫停</button>
+    </div>
+
+    <div class="col-legend" id="col-legend" data-show="1"></div>
+  </header>
+
+  <div class="alert" id="alert" role="status"></div>
+
+  <main class="stage" id="stage">
+    <section class="pane" id="pane-diagram" data-active="1">
+      <div class="diagram-wrap" id="diagram-wrap">
+        <svg class="diagram" id="diagram" viewBox="0 0 360 2000" role="group" aria-label="屯馬綫 27 站雙軌動態路綫圖"></svg>
+      </div>
+    </section>
+  </main>
+
+  <footer class="foot" id="foot"></footer>
+</div>
+
+<noscript>
+  <p style="padding:16px">此頁需要 JavaScript。This page needs JavaScript.</p>
+</noscript>
+
+<script type="module" src="assets/app.js"></script>
+</body>
+</html>

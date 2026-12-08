@@ -1,0 +1,35 @@
+# Runs the checks on every pull request and every push to main.
+name: Test
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Data, model and feed
+        run: |
+          node tools/validate_data.mjs
+          node tools/validate_no_internal_data.mjs
+          node tools/validate_sw.mjs
+          node tools/validate_model.mjs
+          node tools/validate_feed_errors.mjs
+          node tools/validate_proxy.mjs
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Python tool compiles
+        run: python -m py_compile tools/build_data.py
+      - name: Parse every script
+        run: |
+          for f in assets/*.js lib/*.js sw.js; do node --input-type=module --check < "$f" || { echo "syntax error in $f"; exit 1; }; done
