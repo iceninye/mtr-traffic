@@ -60,13 +60,16 @@ const trip = model.cumArrival(down.path).at(-1) / 60
 check(trip > 60 && trip < 85, `end-to-end ${trip.toFixed(1)} min`)
 
 // Calibration: a feed whose run time is 60 s shorter than the prior pulls the
-// model toward it, and a saved state restores the same correction.
+// model toward it, and a saved state restores the same correction. learn()
+// measures the residual against the PRIOR run time, so the feed's own run time
+// is fixed here; feeding the corrected value back would run away to the clamp.
 const learner = createModel(net, track)
 const base = learner.runSec("TUM", "SIH")
 const obs = (station, dueAt) => ({ station, dueAt, ttnt: 3, timeType: "A", source: "" })
+const feedRun = createModel(net, track).runSec("SIH", "TIS") - 60
 for (let i = 0; i < 80; i += 1) {
   const t0 = 1_000_000 + i * 600_000
-  learner.learn([{ path: ["TUM", "SIH", "TIS"], obs: [obs("SIH", t0 + 30_000), obs("TIS", t0 + 30_000 + (learner.runSec("SIH", "TIS") - 60 + 30) * 1000 - 0)] }])
+  learner.learn([{ path: ["TUM", "SIH", "TIS"], obs: [obs("SIH", t0 + 30_000), obs("TIS", t0 + 30_000 + (feedRun + 30) * 1000)] }])
 }
 check(learner.runSec("SIH", "TIS") < createModel(net, track).runSec("SIH", "TIS") - 20, "learning shortens a too-long hop")
 check(learner.runSec("TUM", "SIH") === base, "learning one hop leaves others alone")
@@ -113,6 +116,35 @@ for (let s = 100; s < 400; s += 20) {
   check(shown[0].km >= last - 1e-9, "tracked run went backwards")
   last = shown[0].km
 }
+
+// A saved calibration must come back unchanged. learn() measures the residual
+// against the PRIOR run time, so the feed is given one fixed run time here; at
+// steady state n sits at 1 / (1 - LEARN_DECAY), and a cap below that would
+// shrink every correction on every page load.
+const steadyRun = createModel(net, track).runSec("SIH", "TIS") + 40
+const steady = createModel(net, track)
+for (let i = 0; i < 600; i += 1) {
+  const at = 1_000_000 + i * 600_000
+  const dueA = at + 30_000
+  const dueB = dueA + (steadyRun + 30) * 1000
+  steady.learn([{ path: ["TUM", "SIH", "TIS"], obs: [obs("SIH", dueA), obs("TIS", dueB)] }])
+}
+const saved = steady.exportLearned()
+check(saved["SIH>TIS"].n > 66, `steady-state n reaches the decay ceiling (got ${saved["SIH>TIS"].n})`)
+check(steady.correction("SIH", "TIS") < 179, `steady-state correction is not saturated at the clamp (got ${steady.correction("SIH", "TIS").toFixed(2)})`)
+const back = createModel(net, track)
+back.importLearned(JSON.parse(JSON.stringify(saved)))
+check(
+  Math.abs(back.correction("SIH", "TIS") - steady.correction("SIH", "TIS")) < 0.5,
+  `steady-state round-trip keeps the correction (${steady.correction("SIH", "TIS").toFixed(3)} -> ${back.correction("SIH", "TIS").toFixed(3)})`,
+)
+
+// The ceiling still bounds a hand-edited or corrupted count.
+const wild = createModel(net, track)
+wild.importLearned({ "SIH>TIS": { sum: 4000, n: 1000 } })
+check(wild.exportLearned()["SIH>TIS"].n <= 67, `implausible saved n is capped at the ceiling (got ${wild.exportLearned()["SIH>TIS"].n})`)
+check(wild.correction("SIH", "TIS") < 4000 / (1000 + 8), `implausible saved n is not trusted (got ${wild.correction("SIH", "TIS").toFixed(4)})`)
+check(Number.isFinite(wild.runSec("SIH", "TIS")), "capped state still yields a finite run time")
 
 if (failed) process.exit(1)
 console.log("✓ model ok: geometry, monotonic motion, calibration, headway, frame-rate independence, tracker identity")

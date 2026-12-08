@@ -12,7 +12,7 @@ python3 -m http.server 8080
 
 ## 靜態與模型驗證
 
-需要 Node.js 22+（CI 環境見 [.github/workflows/test.yml](file:///home/antigravity/iceninye/mtr-traffic/.github/workflows/test.yml)）：
+需要 Node.js 22+（CI 環境見 [.github/workflows/test.yml](../.github/workflows/test.yml)）：
 
 ```bash
 node tools/validate_data.mjs             # 檢查 27 站、OSM 軌距與 data/ 白名單
@@ -39,8 +39,8 @@ python3 tools/build_data.py --osm=overpass.json
 
 ### 靜態託管 / Cloudflare Workers Static Assets
 
-根目錄已附 [wrangler.jsonc](file:///home/antigravity/iceninye/mtr-traffic/wrangler.jsonc) 與 [.assetsignore](file:///home/antigravity/iceninye/mtr-traffic/.assetsignore)，可直接部署為靜態資產（`npx wrangler deploy`），或託管於 GitHub Pages。
+根目錄已附 [wrangler.jsonc](../wrangler.jsonc) 與 [.assetsignore](../.assetsignore)，可直接部署為靜態資產（`npx wrangler deploy`），或託管於 GitHub Pages。
 
 ### 可選：`feedProxy` 邊緣快取
 
-如希望將每位訪客每 20.5 秒發起嘅 27 個請求合併為 1 個請求，可先部署 [worker/](file:///home/antigravity/iceninye/mtr-traffic/worker/README.md) 再將網址填入 `data/config.json` 嘅 `feedProxy`。當代理失效時，前端會於 30 秒內自動降級直連 `data.gov.hk`。
+如希望將每位訪客每 20.5 秒發起嘅 27 個請求合併為 1 個請求，可先部署 [worker/](../worker/README.md) 再將網址填入 `data/config.json` 嘅 `feedProxy`。當代理失效時，前端會於 30 秒內自動降級直連 `data.gov.hk`。

@@ -5,6 +5,10 @@ worker
 docs
 wrangler.jsonc
 .assetsignore
+.nojekyll
 .DS_Store
 node_modules
-*.md
+# NOTICE.md must ship: it carries the upstream MIT notice and the ODbL
+# attribution for data/tml-track.json. Only the other root markdown is dropped.
+README.md
+CHANGELOG.md

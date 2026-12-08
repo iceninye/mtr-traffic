@@ -9,7 +9,7 @@
 // There is no timetable, duty, map or technical-data layer; see
 // docs/DECISIONS.md.
 
-import { readNotice, readSchedule } from "../lib/mtr-schedule.js"
+import { hasServiceNotice, readNotice, readSchedule } from "../lib/mtr-schedule.js"
 import { estimateTrains, setHopModel } from "../lib/mtr-estimate.js"
 import { createNetwork } from "../lib/mtr-network.js"
 import { createFeed } from "../lib/mtr-feed.js"
@@ -281,7 +281,10 @@ function applyStrings() {
     `<em>${s.shortLegend}</em></span>` +
     `<span class="lg-col up" title="${s.toTum}">${s.colUp}</span><span class="lg-col down" title="${s.toWks}">${s.colDown}</span>`
   els.foot.innerHTML =
-    `<p>${s.source}</p><p>${s.disclaimer}</p>` +
+    `<p>${s.source}</p>` +
+    `<p>${s.osmCredit} · <a href="${s.osmLicenseUrl}" target="_blank" rel="noopener">${s.osmLicense}</a>` +
+    ` · <a href="${s.noticeUrl}" target="_blank" rel="noopener">${s.noticeLabel}</a></p>` +
+    `<p>${s.disclaimer}</p>` +
     `<p id="build">v${BUILD.version} · commit ${buildCommitMarkup()}</p>`
   paintClock()
 }
@@ -561,7 +564,9 @@ function render() {
     const code = group.dataset.code
     const [upNode, dnNode] = group.querySelectorAll(".dg-ttnt")
     const board = boards.get(code)
-    if (board?.message) notices.add(board.message)
+    // A board message is advisory: only real disruption wording becomes a
+    // service alert, so a "normal service" reassurance is not shown as one.
+    if (board?.message && hasServiceNotice(board.message)) notices.add(board.message)
     for (const [node, dir, terminus] of [[upNode, "UP", code === "TUM"], [dnNode, "DOWN", code === "WKS"]]) {
       if (terminus) {
         node.textContent = s.terminus

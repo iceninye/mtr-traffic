@@ -12,7 +12,7 @@
 
 ## 2. `data/tml-track.json`
 
-由 [tools/build_data.py](file:///home/antigravity/iceninye/mtr-traffic/tools/build_data.py) 從 OpenStreetMap Overpass API 讀取 relation `6102298`（港鐵屯馬綫下行，ODbL 1.0）生成：
+由 [tools/build_data.py](../tools/build_data.py) 從 OpenStreetMap Overpass API 讀取 relation `6102298`（港鐵屯馬綫下行，ODbL 1.0）生成：
 
 - `lengthM`：全線軌距總長（約 `56261.5` 公尺 / `56.26 km`）。
 - `stations[code]`：僅保留 `along`（距離屯門站之軌距公尺數）與 `offset`（站點座標至軌道之垂直距離）。

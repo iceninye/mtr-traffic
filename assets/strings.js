@@ -29,6 +29,15 @@ export const STRINGS = {
     waiting: (a) => `${a} 即將開出`,
     arrived: (a) => `已抵達 ${a}`,
     source: "資料來源：港鐵 Next Train API（data.gov.hk）",
+    // ODbL attribution for the OSM-derived station distances in data/tml-track.json.
+    osmCredit: "站間距離來自 © OpenStreetMap 貢獻者",
+    osmLicense: "ODbL 1.0",
+    osmLicenseUrl: "https://www.openstreetmap.org/copyright",
+    // The full third-party notices (MIT + ODbL) live in NOTICE.md, which also
+    // ships with the site. The link points at the repository copy because a
+    // served .md downloads in Safari and Chrome instead of rendering.
+    noticeLabel: "NOTICE",
+    noticeUrl: "https://github.com/iceninye/mtr-traffic/blob/main/NOTICE.md",
     disclaimer: "⚠免責聲明：本站列車位置為演算法推算之模擬數據，非港鐵官方即時定位。資料僅供參考，本站概不承擔任何責任。",
     gapTag: (sec) => `班距 +${sec}s`,
     // Day of week in Hong Kong; index = Date#getUTCDay of the HKT calendar day.
