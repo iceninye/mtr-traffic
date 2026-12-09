@@ -7,7 +7,7 @@
 ```
 mtr-traffic/
 ├── index.html                 # 單頁入口（頁首、警訊列、SVG 動態圖、頁尾）
-├── sw.js                      # Service Worker（mtr-traffic-shell-v3，網絡優先＋3 秒快取後備）
+├── sw.js                      # Service Worker（mtr-traffic-shell-v4，網絡優先＋3 秒快取後備）
 ├── site.webmanifest           # PWA 設定
 ├── wrangler.jsonc             # Cloudflare Workers Static Assets 設定
 ├── assets/

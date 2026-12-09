@@ -27,7 +27,7 @@
 ## 4. 瀏覽器本地儲存（`localStorage`）
 
 - `mtr-traffic-paused`：記錄用戶是否暫停更新（`"1"` / `"0"`）。
-- `mtr-traffic-learned-v1`：儲存由公開 API 學到嘅各方向站間行車時間修正（`{ "FROM>TO": { sum, n } }`），供重新載入頁面時暖啟動。
+- `mtr-traffic-learned-v2`：儲存由公開 API 學到嘅各方向站間行車時間修正（`{ "FROM>TO": { sum, n } }`，配合運動學先驗與 `ttnt ≥ 1` 過濾），供重新載入頁面時暖啟動；啟動時會自動清理舊 `mtr-traffic-learned-v1`。
 
 ## 5. 車站顏色（`assets/station-colors.js`，唔喺 `data/`）
 

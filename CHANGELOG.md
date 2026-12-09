@@ -2,6 +2,23 @@
 
 所有重要改動都會記錄喺此檔。
 
+## [0.3.0] - 2026-12-09
+
+全面重構純公開數據列車推算、跨站串連、進離站鎖定、終點站交接同班距演算法（零港鐵內部數據），修復全程時長偏短、未夠鐘進離站、終點站消失與繁忙班距誤算成 2 分等問題。
+
+### 演算法與準確度修復
+- **純物理運動學先驗與防閉環雪崩學習**（[lib/tml-model.js](lib/tml-model.js)、[assets/app.js](assets/app.js)）：以公開鐵路運動學 `kinematicRunSec()`（OSM 站距配加減速 `0.9 m/s²`、分級巡航速度與 `20s` 進站開關門開銷）取代舊雙速公式，27 站全程先驗約 **75.3 分鐘**（準確落於 1 小時 12 分至 1 小時 17 分區間）；`learn()` 改為只採納新鮮同步（`|ΔobservedAt| ≤ 25s`）且雙方 `ttnt ≥ 1` 嘅相鄰站對，收緊殘差過濾（`±75s`）與修正夾限（先驗 `±25%`、物理下限 `≥ 40s`），徹底杜絕繁忙時段錯配正回饋令全程時間跌穿 1 小時；`localStorage` 鍵升級為 `mtr-traffic-learned-v2` 並自動清除舊 `v1` 污染資料。
+- **歸一化 `dueMs` 單調保序跨站串連**（[lib/mtr-estimate.js](lib/mtr-estimate.js)）：保留原有 MIT 檔頭，改以各站歸一化 `dueMs` 執行一對一不交叉動態規劃匹配（`matchMonotonic`）與隨實時班距動態收緊嘅次線性容差（`setChainToleranceMs`），防止繁忙時段前後車錯配同單車分裂，同時兼容 `HUH`/`TAW`/`DIH` 等中途起載插隊及各站 `observedAt` 時差。
+- **次分鐘 `ttnt` 跳變邊緣鎖定**（[lib/tml-motion.js](lib/tml-motion.js)）：新增 `createEdgeTracker()`，按 `(station, dir, dest, plat)` 與 `dueAt` 連續性（免疫前車離站觸發嘅 `seq` 跳號）捕捉每班車 `ttnt`（`m → m - 1`）嘅次分鐘跳變邊緣，消除實時列 `time = curr_time + ttnt * 60s` 隨輪詢漂移。
+- **平順進站緩衝與下游覆蓋月台鎖定**（[lib/tml-motion.js](lib/tml-motion.js)、[assets/app.js](assets/app.js)）：區分起點總站 `wait` 與中途站 `dwell`；駛向下游站且新鮮看板仍示 `ttnt ≥ 1` 時以目標時鐘下限令 120 Hz 彈簧平順減速漸近（防隧道口急停）；中途站 `dwell` 遇新鮮 `ttnt = 0` 時凍結時鐘等待（上限 `75s`），若本站新板離站或下一站新鮮看板顯示推進即刻放行（防死鎖）。
+- **全目的地尾段滑行與總站 FIFO 防早退**（[lib/tml-model.js](lib/tml-model.js)、[lib/tml-motion.js](lib/tml-motion.js)）：尾段滑行擴展至所有目的地（含短程車）；總站（`TUM`/`WKS`）抵達停留提升至最長 `180s`（最少保護 `75s`，僅於同一總站已到站超過 2 架車時按 FIFO 提早退場，並保護正被揀中嘅 `pickId` 列車），短程終點站停留 `90s`。
+- **抗離散跳變班距與 `≤ 4.0 分` 標籤一致**（[lib/tml-model.js](lib/tml-model.js)、[assets/app.js](assets/app.js)）：`measuredHeadways()` 排除起點總站雙月台干擾、優先採 `≥ 3` 班車看板並補償首班 `ttnt = 0` 截斷，以 25% 截尾均值加跨快照 EMA（`α = 0.35`）消除繁忙時段誤跳成「2 分」；頁首統一以四捨五入後嘅一位小數 `mins <= 4.0` 判斷「繁忙／非繁忙」，杜絕「非繁忙 · 班距約 4.0 分」。
+
+### 快取、測試與文件
+- **Service Worker 升至 `v4`**（[sw.js](sw.js)、[tools/validate_sw.mjs](tools/validate_sw.mjs)）：快取名由 `mtr-traffic-shell-v3` 升為 `mtr-traffic-shell-v4`，`assets/app.js` 版本升至 `0.3.0`。
+- **新增自動化壓力與邊界驗證**（[tools/validate_model.mjs](tools/validate_model.mjs)）：新增 200 輪繁忙閉環學習壓力測試（斷言全程穩定喺 72–77 分鐘）、`HUH` 中途起載保序串連測試、`seq` 跳號免疫邊緣鎖定測試、月台鎖定與下游覆蓋放行測試、總站 2 車 FIFO 與選中保護測試及繁忙班距／`4.0 分` 邊界斷言。
+- **文件同步**（[docs/ALGORITHM.md](docs/ALGORITHM.md)、[docs/DECISIONS.md](docs/DECISIONS.md)、[docs/DATA.md](docs/DATA.md)、[docs/APP.md](docs/APP.md)）：補錄技術決定 D7–D9，並保持全倉庫文件使用相對路徑。
+
 ## [0.2.0] - 2026-12-09
 
 ### 新增
