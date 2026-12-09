@@ -9,7 +9,7 @@
 // There is no timetable, duty, map or technical-data layer; see
 // docs/DECISIONS.md.
 
-import { readNotice, readSchedule } from "../lib/mtr-schedule.js"
+import { hasServiceNotice, readNotice, readSchedule } from "../lib/mtr-schedule.js"
 import { estimateTrains, setHopModel } from "../lib/mtr-estimate.js"
 import { createNetwork } from "../lib/mtr-network.js"
 import { createFeed } from "../lib/mtr-feed.js"
@@ -17,8 +17,10 @@ import { createModel, measuredHeadways } from "../lib/tml-model.js"
 import { createTracker } from "../lib/tml-motion.js"
 import { createProxyFetch } from "../lib/mtr-proxy.js"
 import { STRINGS } from "./strings.js"
-import { escapeHtml, readPref, writePref } from "./helpers.js"
+import { escapeHtml, prefersDarkMode, readPref, writePref } from "./helpers.js"
 import { ownReadings } from "./own-readings.js"
+import { STATION_COLORS, capsuleColor } from "./station-colors.js"
+import { buildSchedule, passedCount, hhmm } from "./train-schedule.js"
 
 // Chinese only.
 const LANG = "tc"
@@ -46,9 +48,11 @@ const MAX_TTNT = 3
 // Only trains whose gap to the one in front is this much longer than the
 // line's measured headway get a tag.
 const GAP_SHOW_SEC = 60
+// How long the "that train has gone" line stays after a selection is lost.
+const PICK_GONE_MS = 8_000
 // A headway at or under this is a busy service (4 minutes).
 const BUSY_HEADWAY_SEC = 240
-const BUILD = { version: "0.1.0", commit: "dev" }
+const BUILD = { version: "0.2.0", commit: "dev" }
 
 const COLORS = { UP: "var(--up)", DOWN: "var(--down)" }
 
@@ -73,6 +77,7 @@ const els = {
   statusCounts: document.getElementById("status-counts"),
   period: document.getElementById("period"),
   periodText: document.getElementById("period-text"),
+  pickBar: document.getElementById("pick-bar"),
   alert: document.getElementById("alert"),
   svg: document.getElementById("diagram"),
   pauseBtn: document.getElementById("pause-btn"),
@@ -93,6 +98,10 @@ const state = {
   owners: null,
   // Median headway in seconds per direction, from the boards.
   measured: {},
+  // The tapped train (tracker id, stable across polls) or null for the line view.
+  pickId: null,
+  // When a selection was lost by the train leaving service, for the notice.
+  pickGoneAt: 0,
 }
 
 let network = null
@@ -278,10 +287,14 @@ function applyStrings() {
   els.pauseBtn.setAttribute("aria-pressed", String(state.paused))
   els.colLegend.innerHTML =
     `<span class="lg-tracks"><i class="tri up" aria-hidden="true"></i><i class="tri down" aria-hidden="true"></i>` +
-    `<em>${s.shortLegend}</em></span>` +
+    `<em>${s.shortLegend}</em><em class="lg-pick" title="${escapeHtml(s.pickHint)}">${s.pickTap}</em></span>` +
     `<span class="lg-col up" title="${s.toTum}">${s.colUp}</span><span class="lg-col down" title="${s.toWks}">${s.colDown}</span>`
   els.foot.innerHTML =
-    `<p>${s.source}</p><p>${s.disclaimer}</p>` +
+    `<p>${s.source}</p>` +
+    `<p>${s.osmCredit} · <a href="${s.osmLicenseUrl}" target="_blank" rel="noopener">${s.osmLicense}</a>` +
+    ` · <a href="${s.wikiCreditUrl}" target="_blank" rel="noopener">${s.wikiCredit}</a>` +
+    ` · <a href="${s.noticeUrl}" target="_blank" rel="noopener">${s.noticeLabel}</a></p>` +
+    `<p>${s.disclaimer}</p>` +
     `<p id="build">v${BUILD.version} · commit ${buildCommitMarkup()}</p>`
   paintClock()
 }
@@ -393,6 +406,19 @@ function yForKm(km) {
   return stationY.get(a) + (stationY.get(b) - stationY.get(a)) * f
 }
 
+// Each capsule is painted with its own station colour, lightness-adjusted per
+// theme so the fill still clears 3:1 against the page (assets/station-colors.js
+// carries the published values and the reason the floor is needed). Called
+// after the rows are built and again when the system flips theme, since the
+// adjustment depends on the page background rather than on layout.
+function applyStationColors() {
+  const dark = prefersDarkMode(typeof matchMedia === "function" ? matchMedia : null)
+  for (const group of els.svg.querySelectorAll(".dg-row")) {
+    const color = STATION_COLORS[group.dataset.code]
+    if (color) group.style.setProperty("--sc", capsuleColor(color.bg, dark))
+  }
+}
+
 function buildDiagram() {
   const measured = els.svg.getBoundingClientRect().width
   // A hidden pane measures 0; rebuilding then would bake in the fallback width.
@@ -494,6 +520,7 @@ function buildDiagram() {
     }
   }
   trainNodes = new Map()
+  applyStationColors()
   render()
 }
 
@@ -549,11 +576,117 @@ function boardTrains(board, dir, now = Date.now()) {
     .map(([, train]) => train)
 }
 
+/* ------------------------------------------------------- one train picked */
+
+// The tapped run, by tracker id. Ids survive a poll (lib/tml-motion.js matches
+// by direction, destination and distance), so the choice keeps following the
+// same train; it is dropped only when that train leaves service.
+function pickedRun() {
+  if (!state.pickId) return null
+  return state.runs.find((run) => run.id === state.pickId) ?? null
+}
+
+// Everything buildSchedule reads is already in hand: the model, this pass's
+// board readings (for the far platform), and the measured headways.
+function schedContext(now) {
+  return {
+    model,
+    network,
+    routes: network.routes,
+    observations: state.data?.observations ?? [],
+    measured: state.measured,
+    newestAt: state.loadedAtMs || now,
+    now,
+  }
+}
+
+// Write one cell only when its text actually changed: render() runs every
+// second, and rewriting identical text makes the numbers flicker.
+function paintCell(node, text, tone) {
+  if (node.textContent !== text) node.textContent = text
+  if (node.dataset.tone !== tone) node.dataset.tone = tone
+}
+
+// code -> { at, kind, tilde } for the two columns a picked train paints.
+function pickRows(run, sched) {
+  const own = new Map()
+  const next = new Map()
+  for (const row of sched.leg) own.set(row.code, row)
+  for (const row of sched.return ?? []) next.set(row.code, row)
+  // A return-leg station the outward leg also serves belongs to the outward
+  // leg in the train's own column; only the other column carries the "~".
+  if (run.dir === "DOWN") return [next, own]
+  return [own, next]
+}
+
+function renderPickBar(run, sched, now) {
+  const s = t()
+  if (!run) {
+    // The train left service: say so for a moment instead of vanishing silently.
+    if (state.pickGoneAt && now - state.pickGoneAt < PICK_GONE_MS) {
+      els.pickBar.innerHTML = `<span class="pk-gone">${escapeHtml(s.pickGone)}</span>`
+      els.pickBar.hidden = false
+      return
+    }
+    if (!els.pickBar.hidden) {
+      els.pickBar.hidden = true
+      els.pickBar.replaceChildren()
+      delete els.pickBar.dataset.html
+    }
+    return
+  }
+  const name = (code) => network.name(code, LANG)
+  const src = sched.returnSource === "board" ? s.srcBoard : sched.returnSource === "cadence" ? s.srcCadence : sched.returnSource === "model" ? s.srcModel : s.noReturn
+  const parts = [
+    `<span class="pk-dir" data-dir="${run.dir}">${run.dir === "UP" ? "▲" : "▼"}</span>`,
+    `<b>${sched.shortTrip ? s.pickShort(name(run.dest)) : s.pickTo(name(run.dest))}</b>`,
+    `<span>${positionText(run)}</span>`,
+    `<span>${s.pickPast(passedCount(sched.leg, now), sched.leg.length)}</span>`,
+    `<span class="pk-src" data-src="${sched.return ? sched.returnSource : "none"}" title="${escapeHtml(s.tildeNote)}">${escapeHtml(src)}</span>`,
+    `<button type="button" class="btn pk-exit">${escapeHtml(s.pickExit)}</button>`,
+  ]
+  const html = parts.join("")
+  if (els.pickBar.dataset.html !== html) {
+    els.pickBar.dataset.html = html
+    els.pickBar.innerHTML = html
+  }
+  els.pickBar.hidden = false
+  els.pickBar.setAttribute("aria-live", "polite")
+}
+
+// Escape from a selection, or report the train that just left.
+function clearPick(gone) {
+  if (!state.pickId) return
+  state.pickId = null
+  if (gone) state.pickGoneAt = Date.now()
+  render()
+}
+
+function setPick(id) {
+  state.pickId = state.pickId === id ? null : id
+  state.pickGoneAt = 0
+  render()
+}
+
 function render() {
   if (!network || !model) return
   const s = t()
+  const now = Date.now()
   const boards = new Map()
   for (const board of state.data?.boards ?? []) boards.set(board.station, board)
+
+  // A selection lost because the train left service is reported briefly, then
+  // the header returns to the line view on its own.
+  const run = pickedRun()
+  if (state.pickId && !run) clearPick(true)
+  const sched = run ? buildSchedule(run, schedContext(now)) : null
+  const [upRows, dnRows] = run ? pickRows(run, sched) : [null, null]
+  renderPickBar(run ?? null, sched, now)
+  // The diagram carries the selection state so one attribute dims everything
+  // that is not the chosen train, and tints the return leg by its confidence.
+  els.svg.dataset.pick = run ? "1" : "0"
+  els.svg.dataset.src = sched?.returnSource ?? ""
+  paintPickState()
 
   let delayed = 0
   const notices = new Set()
@@ -561,7 +694,24 @@ function render() {
     const code = group.dataset.code
     const [upNode, dnNode] = group.querySelectorAll(".dg-ttnt")
     const board = boards.get(code)
-    if (board?.message) notices.add(board.message)
+    // A board message is advisory: only real disruption wording becomes a
+    // service alert, so a "normal service" reassurance is not shown as one.
+    if (board?.message && hasServiceNotice(board.message)) notices.add(board.message)
+    if (run) {
+      // Both columns show this one train: its own clock times down its line,
+      // and after the turn, "~HH:MM" in the opposite column.
+      for (const [node, rows] of [[upNode, upRows], [dnNode, dnRows]]) {
+        const row = rows?.get(code)
+        if (!row || !Number.isFinite(row.at)) {
+          paintCell(node, "—", "none")
+          continue
+        }
+        const text = row.tilde ? s.tilde(hhmm(row.at)) : hhmm(row.at)
+        const tone = row.at <= now ? "past" : row.tilde ? "next" : row.kind === "model" ? "far" : "soon"
+        paintCell(node, text, tone)
+      }
+      continue
+    }
     for (const [node, dir, terminus] of [[upNode, "UP", code === "TUM"], [dnNode, "DOWN", code === "WKS"]]) {
       if (terminus) {
         node.textContent = s.terminus
@@ -637,8 +787,12 @@ function syncTrains() {
       seen.add(run.id)
       let node = trainNodes.get(run.id)
       if (!node) {
-        node = make("g", { class: "dg-train", role: "img", "data-dir": dir })
+        node = make("g", { class: "dg-train", role: "button", tabindex: 0, "data-dir": dir, "data-id": run.id })
         node.append(
+          // The visible chip is 18 px; this transparent circle takes the taps so
+          // the target is ~42 px, the same order as a row (--row: 44px). The
+          // viewBox is sized to the measured width, so user units are CSS px.
+          make("circle", { r: TRAIN_R + 12, class: "dg-train-hit", fill: "none" }),
           make("circle", { r: TRAIN_R + 7, class: "dg-train-glow", filter: "url(#dg-glow)" }),
           make("circle", { r: TRAIN_R + 6, class: "dg-train-halo" }),
           make("circle", { r: TRAIN_R, class: "dg-train-body", fill: COLORS[dir] }),
@@ -654,7 +808,6 @@ function syncTrains() {
       node.dataset.phase = run.pos.phase
       node.dataset.level = String(lateLevel(run))
       paintLateTag(node, run)
-      node.setAttribute("aria-label", `${network.name(run.dest, LANG)} · ${positionText(run)}`)
     }
   }
 
@@ -662,6 +815,24 @@ function syncTrains() {
     if (!seen.has(id)) {
       node.remove()
       trainNodes.delete(id)
+    }
+  }
+  paintPickState()
+}
+
+// Which chip is chosen is click-time state, so it is painted by render() as
+// well as by the frame loop: a chip that only learned it was picked on the next
+// animation frame would spend one frame unlit — and in a background tab, where
+// rAF never runs, it would never light at all.
+function paintPickState() {
+  const s = t()
+  for (const [id, node] of trainNodes) {
+    const run = state.runs.find((item) => item.id === id)
+    const on = Boolean(run) && state.pickId === id
+    node.dataset.picked = on ? "1" : "0"
+    node.setAttribute("aria-pressed", on ? "true" : "false")
+    if (run) {
+      node.setAttribute("aria-label", `${network.name(run.dest, LANG)} · ${positionText(run)} · ${on ? s.pickExit : s.pickHint}`)
     }
   }
 }
@@ -721,6 +892,41 @@ function wireControls() {
     refresh(false)
   })
   window.addEventListener("online", () => refresh(false))
+  // The capsule fills are derived from the page background, so a system theme
+  // flip needs the 27 values recomputed. Only the custom properties change:
+  // rebuilding the diagram would throw away the painted train nodes for nothing.
+  if (typeof matchMedia === "function") {
+    const scheme = matchMedia("(prefers-color-scheme: dark)")
+    scheme.addEventListener?.("change", () => {
+      applyStationColors()
+      render()
+    })
+  }
+  // One delegated listener covers every chip, including the ones drawn later:
+  // tapping the same train again, tapping empty diagram space, or Escape all
+  // leave the selection.
+  els.svg.addEventListener("click", (event) => {
+    const chip = event.target.closest?.(".dg-train")
+    if (!chip) {
+      clearPick(false)
+      return
+    }
+    setPick(chip.dataset.id)
+  })
+  els.pickBar.addEventListener("click", (event) => {
+    if (event.target.closest(".pk-exit")) clearPick(false)
+  })
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") {
+      clearPick(false)
+      return
+    }
+    const chip = document.activeElement?.closest?.(".dg-train")
+    if (chip && (event.key === "Enter" || event.key === " ")) {
+      event.preventDefault()
+      setPick(chip.dataset.id)
+    }
+  })
   // Rebuild when the diagram's width changes, including the first time it
   // gets one: a pane that was hidden at load measures 0 and builds nothing.
   let resizeTimer = 0

@@ -3,11 +3,16 @@
 :root {
   --tml: #9a3b26;
   --tml-lite: #d4664a;
-  /* Direction colours, shared by the diagram and the legend. */
-  --up: #ff8f45;
-  --down: #3fa9ff;
-  --up-hot: #ffe2c7;
-  --down-hot: #d6edff;
+  /* Direction colours. UP runs toward Tuen Mun and takes the line's own
+     colour (#9a3b26, see assets/station-colors.js); DOWN runs toward Wu Kai
+     Sha and takes its HSL complement (same hue rotation, 180 degrees). On the
+     dark page the brand pair is too dim to clear 3:1 as a stroke, so both are
+     lifted to the values measured below; --*-ink is the text-weight sibling the
+     column headers use, which needs 4.5:1 against its own 14% tint. */
+  --up: #d4664a;
+  --down: #2e9ab3;
+  --up-ink: #d4664a;
+  --down-ink: #2e9ab3;
   --late: #e5484d;
   /* Spacing warning for fallback trains (no timetable to be late against). */
   --gap: #e3b341;
@@ -20,6 +25,13 @@
   --good: #3fb950;
   --warn: #d29922;
   --bad: #f85149;
+  /* Text-weight siblings of --good/--warn. On the dark page they are the same
+     colour (7.75 / 7.80 on --bg); on the light page #3fb950 and #d29922 only
+     measure 2.35 / 2.33 against #f4f6f9, so anything drawn as words or as a
+     status outline uses --*-ink instead, which clears 4.5:1 on every surface a
+     cell can sit on. */
+  --good-ink: #3fb950;
+  --warn-ink: #d29922;
   --row: 44px;
   --trackX: 30px;
   --radius: 12px;
@@ -34,11 +46,20 @@
     --panel-2: #eef2f7;
     --edge: #dde4ec;
     --text: #16202c;
-    --muted: #5d6b7c;
-    --up: #e0701f;
-    --down: #1f7fd6;
-    --up-hot: #fff3e6;
-    --down-hot: #eef7ff;
+    /* #5d6b7c is 5.03 against the page but only 3.93 once a cell sits on the
+       picked-column tint, which is where muted times are read from. */
+    --muted: #546070;
+    --up: #9a3b26;
+    --down: #26859a;
+    /* On the light page the brand colours read as strokes, but the complement
+       is too pale for header text on its own tint: #26859a measures 3.35 there,
+       so --down-ink keeps its hue and drops to 5.17. */
+    --up-ink: #9a3b26;
+    --down-ink: #1b6577;
+    /* Same hue, pushed down to text weight: 5.94 on the page and 4.64 / 4.65 in
+       the worst picked-column tint, where the raw #d29922 / #3fb950 give 1.82. */
+    --warn-ink: #7a5914;
+    --good-ink: #256c2f;
   }
 }
 
@@ -218,6 +239,38 @@ button {
   background: color-mix(in srgb, var(--bad) 78%, #000);
 }
 
+/* ---------- picked train ---------- */
+
+/* Sits where the period pill sits, same footprint, so choosing a train never
+   moves the sticky header or the diagram below it. */
+.pick {
+  margin-top: 6px;
+  padding: 4px 8px;
+  border-radius: 9px;
+  border: 1px solid var(--edge);
+  background: var(--panel-2);
+  font-size: 12px;
+  line-height: 1.5;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+}
+
+.pick[hidden] { display: none; }
+.pick b { color: var(--text); }
+.pick span { color: var(--muted); white-space: nowrap; }
+.pick .pk-dir { font-size: 11px; line-height: 1; }
+.pick .pk-dir[data-dir="UP"] { color: var(--up-ink); }
+.pick .pk-dir[data-dir="DOWN"] { color: var(--down-ink); }
+.pick .pk-src { text-decoration: underline dotted; text-underline-offset: 3px; }
+.pick .pk-src[data-src="board"] { color: var(--good-ink); }
+.pick .pk-src[data-src="cadence"],
+.pick .pk-src[data-src="model"] { color: var(--warn-ink); }
+.pick .pk-src[data-src="none"] { color: var(--muted); }
+.pick .pk-gone { color: var(--warn-ink); }
+.pick .pk-exit { padding: 2px 8px; font-size: 12px; margin-left: auto; }
+
 /* Track and column headings for the diagram, kept in the sticky header so
    they stay visible while it scrolls. Geometry mirrors the SVG. */
 .col-legend {
@@ -277,8 +330,8 @@ button {
   border-radius: 6px;
   padding: 2px 0;
 }
-.lg-col.up { color: var(--up); background: color-mix(in srgb, var(--up) 14%, transparent); }
-.lg-col.down { color: var(--down); background: color-mix(in srgb, var(--down) 14%, transparent); }
+.lg-col.up { color: var(--up-ink); background: color-mix(in srgb, var(--up) 14%, transparent); }
+.lg-col.down { color: var(--down-ink); background: color-mix(in srgb, var(--down) 14%, transparent); }
 
 /* ---------- alert banner ---------- */
 
@@ -294,7 +347,7 @@ button {
 
 .alert[data-show="1"] { display: block; }
 
-.alert b { color: var(--warn); }
+.alert b { color: var(--warn-ink); }
 .alert a { color: inherit; text-decoration: underline; white-space: nowrap; }
 
 /* ---------- diagram ---------- */
@@ -329,7 +382,12 @@ svg.diagram {
 
 .dg-tunnel-label { font-size: 11px; fill: var(--muted); font-weight: 600; dominant-baseline: middle; letter-spacing: 0.04em; pointer-events: none; }
 
-.dg-station { fill: #f7fbff; stroke: #041018; stroke-width: 1.6; }
+/* Station capsule: the published station colour at 70 % (--sc, set per row by
+   buildDiagram from assets/station-colors.js), ringed by the page's own text
+   colour. The ring is not decoration: 27 arbitrary brand colours cannot all
+   clear 3:1 as a fill on their own, while --text measures 16.68 (dark) and
+   15.19 (light) against the page, so every capsule shape stays readable. */
+.dg-station { fill: var(--sc, #f7fbff); fill-opacity: 0.7; stroke: var(--text); stroke-width: 1.6; }
 
 
 .dg-name {
@@ -375,14 +433,32 @@ svg.diagram {
   pointer-events: none;
 }
 
-.dg-ttnt[data-tone="now"] { fill: var(--good); font-weight: 700; }
+.dg-ttnt[data-tone="now"] { fill: var(--good-ink); font-weight: 700; }
 .dg-ttnt[data-tone="soon"] { fill: var(--text); font-weight: 600; }
 .dg-ttnt[data-tone="far"] { fill: var(--muted); }
-.dg-ttnt[data-tone="none"] { fill: var(--muted); opacity: 0.45; font-size: 11px; }
+.dg-ttnt[data-tone="none"] { fill: var(--muted); font-size: 11px; }
+/* One train picked: stations it has already been drawn past go quiet, and the
+   "~HH:MM" return leg is set apart — italic always, and coloured by how well
+   the turn is anchored (svg.diagram[data-src]): a published board time, or the
+   platform's own cadence, or nothing but the buffer.
+   Quietness is carried by size (13 / 11.5 / 11 px), not by alpha: a translucent
+   glyph blends toward whichever column tint it sits on, and that drops the
+   light page below 4.5:1. The picked-column wash is likewise capped at 0.16 —
+   0.22 already measures 4.19 for the darkest ink on the warm side. */
+.dg-ttnt[data-tone="past"] { fill: var(--muted); font-size: 11.5px; }
+.dg-ttnt[data-tone="next"] { font-style: italic; fill: var(--warn-ink); }
+.diagram[data-src="board"] .dg-ttnt[data-tone="next"] { fill: var(--good-ink); }
+.diagram[data-pick="1"] .dg-col { opacity: 0.16; }
 
 .dg-row-bg { fill: transparent; }
 
-.dg-train { outline: none; }
+.dg-train { outline: none; cursor: pointer; }
+/* The tap target: a fill-less circle is unhittable unless pointer-events says so. */
+.dg-train-hit { pointer-events: all; }
+.diagram[data-pick="1"] .dg-train { opacity: 0.45; }
+.diagram[data-pick="1"] .dg-train[data-picked="1"] { opacity: 1; }
+.dg-train[data-picked="1"] .dg-train-halo { opacity: 0.5; }
+.dg-train:focus-visible .dg-train-body { stroke: var(--text); stroke-width: 3; }
 .dg-train-body { stroke: #f7fbff; stroke-width: 2; }
 .dg-train-arrow { fill: #fff; pointer-events: none; }
 .dg-train-halo { fill: transparent; }
@@ -402,7 +478,7 @@ svg.diagram {
 .dg-train[data-dir="DOWN"] .dg-train-halo { fill: var(--down); }
 .dg-train .dg-train-halo { opacity: 0; }
 .dg-train[data-short="1"] .dg-train-body { stroke-dasharray: 3 2.2; }
-.dg-train[data-delay="1"] .dg-train-body { stroke: var(--warn); stroke-width: 3; }
+.dg-train[data-delay="1"] .dg-train-body { stroke: var(--warn-ink); stroke-width: 3; }
 
 
 /* ---------- footer ---------- */

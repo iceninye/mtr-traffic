@@ -35,7 +35,17 @@ for (const p of required) {
 for (const p of shell) {
   if (p !== "" && !existsSync(resolve(root, p))) { console.error(`✗ SHELL lists ${p} which does not exist`); failed += 1 }
 }
+// The manifest must work under a subpath too (GitHub Pages): no root-absolute
+// path, and every icon must exist.
+const manifest = JSON.parse(read("site.webmanifest"))
+const manifestPaths = [manifest.start_url, manifest.scope, ...(manifest.icons ?? []).map((icon) => icon.src)]
+for (const p of manifestPaths) {
+  if (typeof p !== "string" || p === "") { console.error("✗ site.webmanifest has an empty path"); failed += 1; continue }
+  if (p.startsWith("/")) { console.error(`✗ site.webmanifest path ${p} is root-absolute`); failed += 1; continue }
+  const rel = normalize(p)
+  if (rel !== "" && !existsSync(resolve(root, rel))) { console.error(`✗ site.webmanifest path ${p} does not exist`); failed += 1 }
+}
 const cache = sw.match(/const CACHE = "([^"]+)"/u)?.[1]
-if (cache !== "mtr-traffic-shell-v1") { console.error(`✗ cache name ${cache}`); failed += 1 }
+if (cache !== "mtr-traffic-shell-v3") { console.error(`✗ cache name ${cache}`); failed += 1 }
 if (failed) process.exit(1)
 console.log(`✓ service worker shell covers ${required.size} loaded files`)

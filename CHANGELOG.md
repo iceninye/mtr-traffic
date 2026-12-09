@@ -2,6 +2,39 @@
 
 所有重要改動都會記錄喺此檔。
 
+## [0.2.0] - 2026-12-09
+
+### 新增
+- **行車方向品牌配色**（[assets/app.css](assets/app.css)）：上行（往屯門）改用屯馬綫品牌色 `#9a3b26`，下行（往烏溪沙）用佢嘅 HSL 補色 `#26859a`；暗色頁因為品牌色對 `#070b14` 只有 2.84:1，兩條線分別提亮至 `#d4664a` / `#2e9ab3`，欄頭文字另加 `--up-ink` / `--down-ink` 滿足 4.5:1。
+- **車站膠囊上色**（[assets/station-colors.js](assets/station-colors.js)、[assets/app.css](assets/app.css)）：27 個站點套用中文維基百科公開嘅港鐵車站顏色，`fill-opacity: 0.7`，再加兩道可讀性防護——跟主題嘅描邊（`stroke: var(--text)`）同 `capsuleColor()`（色相／飽和度不變、只推亮度至合成後恰好 3:1，WCAG 1.4.11）。系統切換深／淺色即時重設，唔使重新載入。
+- **撳列車睇全綫到站時間**（[assets/train-schedule.js](assets/train-schedule.js)、[assets/app.js](assets/app.js)、[index.html](index.html)）：撳（或 Tab 聚焦後 Enter／空白鍵）任何一架車，右邊兩欄即時由倒數切換為該車嘅全綫 `HH:MM`——去程喺自己方向欄，折返下程喺對面欄並一律標 `~HH:MM`；新增 `#pick-bar` 顯示方向、終到站、當前位置、已過 n/27 站與下程資料來源。下程嚴格三級、只用公開資料：總站對向月台嘅公開出發鐘點（`board`）→ 該月台實測班距外推（`cadence`）→ 全綫班距＋公開折返緩衝（`model`）；三者皆無則顯示「不設下程」（`none`），短程車一律唔編造下程。退出方法：再撳同一架、撳空白位、`Esc`。
+- **實測通過記錄**（[lib/tml-motion.js](lib/tml-motion.js)）：每架車加 `passes` Map，記錄本頁親眼見到嘅到站時刻，優先序「本頁實測 ＞ 看板實測 ＞ 模型回填」；列車身分 (`run.id`) 跨輪詢穩定，揀車之後 20.5 秒一轮嘅更新唔會洗走選擇。
+- **驗證**（[tools/validate_model.mjs](tools/validate_model.mjs)）：新增全綫 27 站單調遞增、時刻無關、三種邊界時鐘、三級折返（`board` / `cadence` / `model` / `none`）、折返下限 `TURN_MIN_SEC`、短程車無下程、`seen > board > model` 優先序、27 站 × 兩主題 3:1 對比與色相／飽和度漂移斷言，另有直接讀 `assets/app.css` token 嘅排版對比斷言（行車線 3:1、膠囊描邊、四種字色 × 頁面／選中欄／警示底／資訊欄 4.5:1、欄頭 14% 着色 4.5:1，並禁止文字直接用原始品牌色或靠 `opacity` 淡化）。
+
+### 變更
+- **圖例與頁尾文案**：圖例加入「撳列車＝佢嘅到站時間」提示；頁尾署名鏈成一列（港鐵 Next Train API · © OpenStreetMap 貢獻者 · ODbL 1.0 · 車站顏色來自 維基百科（CC BY-SA 4.0）· NOTICE）。
+- **`boardDueMs()` 開放俾外部重用**（[lib/tml-model.js](lib/tml-model.js)）：新模組直接沿用看板捨入規則，唔重寫一份；除此之外模型邏輯零改動。
+- **列車圓點可點性**（[assets/app.js](assets/app.js)、[assets/app.css](assets/app.css)）：每架車加透明命中圈（半徑 21 user units ≈ 42 px，同 `--row: 44px` 同數量級），並設 `role="button"`、`tabindex`、`aria-pressed` 與 `aria-label`，focus-visible 有描邊。
+- **頁尾免責聲明精簡**（[assets/strings.js](assets/strings.js)）：删去重複主語「本站」與「非港鐵官方即時定位」一句（同樣意思已喺 [`NOTICE.md`](NOTICE.md) 講明），保留 ⚠ 開頭與「概不承擔任何責任」；窄屏換行少一行。
+- **離線快取兩次提升**：`mtr-traffic-shell-v1 → v2 → v3`（v2 對應上一輪 `app.js` / `strings.js` / `sw.js` 改動，v3 對應本輪新增 `assets/station-colors.js` 與 `assets/train-schedule.js`）；[tools/validate_sw.mjs](tools/validate_sw.mjs) 期望名同步改 v3，並靠佢本身嘅 import 圖掃描確保新模組一定入 SHELL（漏檔即 FAIL）。
+
+### 修復
+- **M1 學習計數上限**（[lib/tml-model.js](lib/tml-model.js)）：`LEARN_N_MAX` 由寫死 40 改為 `Math.ceil(1 / (1 - LEARN_DECAY))`（= 67），對應 `LEARN_DECAY = 0.985` 嘅穩態值，避免每次載入頁面都將已學好嘅修正截短；驗證器改用固定目標，並補穩態、存取 round-trip 同異常 `n` 上限斷言（含手工塗改嘅 `n: 1000` 唔會被信任）。
+- **M2 部署遺漏 NOTICE.md**（[.assetsignore](.assetsignore)）：將通配 `*.md` 改為明確列出 `README.md` / `CHANGELOG.md`，令 `NOTICE.md` 可靠地進入 Workers 靜態資產；保留 `.nojekyll`（GitHub Pages 嘅 `jekyll-optional-front-matter` 會 otherwise 忽略底線檔）。
+- **M3 Service Worker 驗證缺口**（[tools/validate_sw.mjs](tools/validate_sw.mjs)）：新增 `site.webmanifest` 與圖標路徑檢查，避免弱網時新舊檔混載印出 `undefined`。
+- **L1（方案 A）頁尾缺 OSM 署名**（[assets/app.js](assets/app.js)、[assets/strings.js](assets/strings.js)）：補回「站間距離來自 © OpenStreetMap 貢獻者 · ODbL 1.0」與授權／NOTICE 連結，並為頁尾連結加樣式。
+- **L4 docs 內嘅 `file:///` 絕對路徑**（[docs/ALGORITHM.md](docs/ALGORITHM.md) 等）：改為倉庫相對路徑，避免他人 clone 後連結全部失效。
+- **淺色頁文字對比度（實測渲染取样發現）**（[assets/app.css](assets/app.css)）：`~HH:MM` 與「現在到站」用嘅 `--warn #d29922` / `--good #3fb950` 喺 `#f4f6f9` 只有 2.33 / 2.35:1，未達 AA。新增 `--warn-ink #7a5914` / `--good-ink #256c2f`（色相不變、只降亮度）俾文字與列車延遲描邊使用，暗色兩值維持原色（7.80 / 7.75）；`--muted` 淺色由 `#5d6b7c` 調至 `#546070`（喺選中欄底色上先至 3.93 → 4.62）。同時移除 `past`／`none` 嘅 `opacity`（改以 13 / 11.5 / 11 px 字級分層），並將選中欄底色由 `opacity: 0.55` 收細至 `0.16`——0.22 已經會令最深嘅墨色跌到 4.19。
+- **揀中高亮要等下一格動畫框先至反光**（[assets/app.js](assets/app.js)）：`data-pick` 由 `render()` 即時寫入，但列車圓點嘅 `data-picked` / `aria-pressed` / `aria-label` 原本只喺 `syncTrains()`（rAF 驅動）先設定，所以撳落去會有一格「欄位已經變、支車未亮」嘅閃爍；背景分頁 rAF 完全唔跑時更加會一直唔亮。抽出 `paintPickState()` 同時由 `render()` 同 `syncTrains()` 呼叫，令選中屬性同高亮喺撳落嗰個 task 內生效。
+- **狀態列_age_ 用本地經過時鐘**（[lib/mtr-feed.js](lib/mtr-feed.js) `fetchClockMs()`）：裝置校時唔會令「X 秒前更新」突然跳號。
+
+### 文件
+- 新增 [`docs/mtr_code_artifact.md`](docs/mtr_code_artifact.md)（港鐵路綫顏色同 27 站顏色／字色兩份公開表格，連來源與授權聲明；`docs/` 已由 `.assetsignore` 排除，唔會部署到 Workers 靜態資產）。
+- [`NOTICE.md`](NOTICE.md) 新增第 5 節：中文維基百科 CC BY-SA 4.0 來源、連結同改作聲明。
+- [`docs/ALGORITHM.md`](docs/ALGORITHM.md) 補第 6／7 節（揀車到站時間管線、三級折返、配色規則）同「我方假設」一節，明確標明 `TURN_MIN_SEC = 120`、`DWELL_SEC = 30`、`SCHED_HORIZON_MS` 係我方工程估計，唔係港鐵公佈標準。
+- [`docs/APP.md`](docs/APP.md)、[`docs/DATA.md`](docs/DATA.md) 更新檔案結構、快取名、揀車互動同車站顏色來源／授權。
+- 保留 `main` 分支零新 commit：本輪改動全部落喺 `feat/colors-and-train-schedule`。
+
 ## [0.1.0] - 2026-12-08
 
 由 `TML-traffic`（v0.11.52）遷移並精簡為 `mtr-traffic` Lite 版，只依賴港鐵公開 Next Train API 與開源路軌／站點資料。
