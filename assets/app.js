@@ -10,11 +10,11 @@
 // docs/DECISIONS.md.
 
 import { hasServiceNotice, readNotice, readSchedule } from "../lib/mtr-schedule.js"
-import { estimateTrains, setHopModel } from "../lib/mtr-estimate.js"
+import { estimateTrains, setChainToleranceMs, setHopModel } from "../lib/mtr-estimate.js"
 import { createNetwork } from "../lib/mtr-network.js"
 import { createFeed } from "../lib/mtr-feed.js"
 import { createModel, measuredHeadways } from "../lib/tml-model.js"
-import { createTracker } from "../lib/tml-motion.js"
+import { createEdgeTracker, createTracker } from "../lib/tml-motion.js"
 import { createProxyFetch } from "../lib/mtr-proxy.js"
 import { STRINGS } from "./strings.js"
 import { escapeHtml, prefersDarkMode, readPref, writePref } from "./helpers.js"
@@ -26,7 +26,11 @@ import { buildSchedule, passedCount, hhmm } from "./train-schedule.js"
 const LANG = "tc"
 const PAUSE_KEY = "mtr-traffic-paused"
 // Hop-time calibration learned from the feed, kept so a reload starts warm.
-const LEARN_KEY = "mtr-traffic-learned-v1"
+// v2 uses the open kinematic prior and strict fresh ttnt >= 1 filtering.
+const LEARN_KEY = "mtr-traffic-learned-v2"
+const LEGACY_LEARN_KEY = "mtr-traffic-learned-v1"
+// Exponential moving average smoothing for header headway stability.
+const HEADWAY_EMA_ALPHA = 0.35
 // The feed only re-reads a station once it is 20 s old, so refresh just after
 // that: every pass then reads all 27.
 const REFRESH_EVERY_MS = 20_500
@@ -50,9 +54,9 @@ const MAX_TTNT = 3
 const GAP_SHOW_SEC = 60
 // How long the "that train has gone" line stays after a selection is lost.
 const PICK_GONE_MS = 8_000
-// A headway at or under this is a busy service (4 minutes).
-const BUSY_HEADWAY_SEC = 240
-const BUILD = { version: "0.2.0", commit: "dev" }
+// Displayed headway (rounded to 1 decimal) at or under 4.0 min is busy.
+const BUSY_HEADWAY_MIN = 4.0
+const BUILD = { version: "0.3.0", commit: "dev" }
 
 const COLORS = { UP: "var(--up)", DOWN: "var(--down)" }
 
@@ -96,7 +100,7 @@ const state = {
   crashed: false,
   // Board reading -> id of the drawn train it belongs to (ownReadings).
   owners: null,
-  // Median headway in seconds per direction, from the boards.
+  // Smoothed headway in seconds per direction, from the boards.
   measured: {},
   // The tapped train (tracker id, stable across polls) or null for the line view.
   pickId: null,
@@ -106,6 +110,7 @@ const state = {
 
 let network = null
 let model = null
+let edgeTracker = null
 let tracker = null
 let feed = null
 let feedProxy = ""
@@ -128,10 +133,12 @@ async function boot() {
   network = createNetwork(netJson)
   model = createModel(netJson, track)
   try {
+    localStorage.removeItem(LEGACY_LEARN_KEY)
     model.importLearned(JSON.parse(readPref(LEARN_KEY) ?? "null"))
   } catch {
     // A corrupt saved calibration is simply ignored; it relearns in minutes.
   }
+  edgeTracker = createEdgeTracker(model)
   tracker = createTracker(model)
   order = model.order
   // Chain board readings with the model's gap (dwell + run) per hop.
@@ -208,6 +215,7 @@ async function runRefresh(first) {
     // An explicit MTR suspension notice outranks cached boards and a generic
     // stale/network status: stop every train at once.
     if (feed.notice) {
+      edgeTracker?.clear()
       tracker?.clear()
       state.runs = []
       setStatus("notice")
@@ -223,7 +231,7 @@ async function runRefresh(first) {
     state.loadedAtMs = feed.newestAt || Date.now()
     state.stationCount = feed.stationCount
     placeTrains(snapshot, Date.now())
-    state.runs = tracker.frame(Date.now())
+    state.runs = tracker.frame(Date.now(), state.pickId)
     setStatus(Date.now() - state.loadedAtMs > STALE_AFTER_MS ? "stale" : "ok")
     render()
     // Draw now as well: animation frames do not run in a background tab.
@@ -239,23 +247,42 @@ async function runRefresh(first) {
 // Chain this snapshot's readings into trains, hand them to the tracker, and
 // let the model learn from the chains.
 function placeTrains(snapshot, now) {
+  const rawObs = snapshot.observations ?? []
   const readings = []
-  for (const o of snapshot.observations ?? []) {
+  for (const o of rawObs) {
     const ks = model.km(o.station)
     const kd = model.km(o.dest)
     if (ks == null || kd == null || ks === kd) continue
-    readings.push({ station: o.station, dir: kd > ks ? "DOWN" : "UP", dueAt: o.dueAt })
+    readings.push({ station: o.station, dir: kd > ks ? "DOWN" : "UP", dueAt: o.dueAt, ttnt: o.ttnt })
   }
-  state.measured = measuredHeadways(readings)
+  const fresh = measuredHeadways(readings)
+  for (const dir of ["UP", "DOWN"]) {
+    const prev = state.measured[dir]
+    const next = fresh[dir]
+    if (!Number.isFinite(next)) state.measured[dir] = null
+    else if (!Number.isFinite(prev)) state.measured[dir] = next
+    else state.measured[dir] = prev + HEADWAY_EMA_ALPHA * (next - prev)
+  }
 
-  const fallback = (snapshot.observations ?? []).length
-    ? estimateTrains(network.routes_(), snapshot.observations, network.point.bind(network)).map((train) => ({
+  // Tighten chaining tolerance dynamically from live headway so adjacent
+  // peak-hour trains (~2.7 min apart) are never glued together.
+  const hw = lineHeadway()
+  setChainToleranceMs(hw ? Math.min(65_000, Math.max(45_000, hw * 420)) : 65_000)
+
+  const pinnedObs = edgeTracker ? edgeTracker.pin(rawObs) : rawObs
+  const fallback = pinnedObs.length
+    ? estimateTrains(network.routes_(), pinnedObs, network.point.bind(network)).map((train) => ({
       ...train,
       observedAtMs: train.observedAt,
       dueAtMs: train.dueAt,
     }))
     : []
-  tracker.update({ fallback, headwayOf: (dir) => state.measured[dir] }, now)
+  tracker.update({
+    fallback,
+    headwayOf: (dir) => state.measured[dir],
+    boards: snapshot.boards ?? [],
+    pickId: state.pickId,
+  }, now)
 
   // The model learns per-direction corrections from the chains.
   if (fallback.length) {
@@ -357,8 +384,8 @@ function paintPeriod(now, s) {
     const day = s.weekday[hkWeekday(now)]
     const headway = lineHeadway()
     if (headway) {
-      peak = headway <= BUSY_HEADWAY_SEC
       const mins = Math.round((headway / 60) * 10) / 10
+      peak = mins <= BUSY_HEADWAY_MIN
       text = `${day} · ${peak ? s.peak : s.offPeak} · ${s.headway(mins)}`
     } else {
       text = `${day} · ${state.runs.length ? s.lastTrains : s.offService}`
@@ -658,12 +685,14 @@ function renderPickBar(run, sched, now) {
 function clearPick(gone) {
   if (!state.pickId) return
   state.pickId = null
+  tracker?.setPickId(null)
   if (gone) state.pickGoneAt = Date.now()
   render()
 }
 
 function setPick(id) {
   state.pickId = state.pickId === id ? null : id
+  tracker?.setPickId(state.pickId)
   state.pickGoneAt = 0
   render()
 }
@@ -869,7 +898,7 @@ function paintLateTag(node, run) {
 
 function loop() {
   requestAnimationFrame(loop)
-  if (!state.paused) state.runs = tracker.frame(Date.now())
+  if (!state.paused) state.runs = tracker.frame(Date.now(), state.pickId)
   syncTrains()
 }
 

@@ -2,26 +2,27 @@
 
 本專案只使用港鐵公開 Next Train API 嘅各站到站倒數，透過五步管線推算並繪製列車位置：
 
-1. **抓取與解析**（[lib/mtr-feed.js](../lib/mtr-feed.js)、[lib/mtr-schedule.js](../lib/mtr-schedule.js)）
-   每 20.5 秒輪詢一次（27 個站），取得各班次嘅目的地、`ttnt`（分鐘）、`time`（精確到站鐘點 `dueAt`）、`timeType`（`A` 到站 / `D` 開出）、月台與延誤標誌。`boardDueMs()` 對整分鐘捨入嘅實時到達讀數減去 30 秒作為中心估計（`source === "+"`、`timeType === "D"` 或 `ttnt === 0` 除外）。
+1. **抓取、解析與次分鐘跳變邊緣鎖定**（[lib/mtr-feed.js](../lib/mtr-feed.js)、[lib/mtr-schedule.js](../lib/mtr-schedule.js)、[lib/tml-motion.js](../lib/tml-motion.js)）
+   每 20.5 秒輪詢一次（27 個站），取得各班次嘅目的地、`ttnt`（分鐘）、`time`、`timeType`（`A` 到站 / `D` 開出）、月台與延誤標誌。實測證實對實時列（`source: "-"`），`ttnt` 會隨各車剩餘秒數於任意秒數獨立遞減（`m → m - 1`）。`createEdgeTracker()` 以 `(station, dir, dest, plat)` 及 `dueAt` 連續性（唔依賴會隨前車離站而跳號嘅 `seq`）捕捉跳變邊緣，寫入 `pinnedDueAt` 消除 `curr_time + ttnt * 60s` 漂移；未鎖定時 `boardDueMs()` 對整分鐘實時列減 30 秒作中心估計。
 
-2. **跨站串連**（[lib/mtr-estimate.js](../lib/mtr-estimate.js)）
-   透過 `setHopModel((from, to) => model.arrivalGapMinutes(from, to))` 使用當前行車模型提供嘅站間時間（行車＋30 秒停站），將同一列車在不同下游車站出現嘅倒數讀數串連為單一 `train` 物件與其 `obs` 陣列。
+2. **歸一化單調保序跨站串連**（[lib/mtr-estimate.js](../lib/mtr-estimate.js)）
+   透過 `setHopModel()` 與依實時班距動態收緊嘅 `setChainToleranceMs()`（`min(65s, max(45s, headway × 0.42))`，跨 $g$ 站以 $\sqrt{g}$ 增長），喺每站以歸一化 `dueMs`（自動消化各站 `observedAt` 時差）執行**一對一單調不交叉動態規劃匹配（`matchMonotonic`）**。咁樣既可防止繁忙時段前後車錯配，亦兼容 `HUH`/`TAW`/`DIH` 等中途起載插隊。
 
-3. **行車模型與線上校正**（[lib/tml-model.js](../lib/tml-model.js)）
-   - **初始先驗**：`segmentMinutes(hopKm * 1000) * 60`，距離來自 OpenStreetMap 軌距（[data/tml-track.json](../data/tml-track.json)）。
-   - **線上學習**：`learn()` 讀取同一列車相鄰兩站實時到站時間差 `due(k+1) - due(k) - 30s`，過濾殘差 `> 240s` 嘅異常樣本後，以衰減係數 `0.985` 按方向（`from>to`）更新修正量（上限 `±180s`），並存於 `localStorage`（`mtr-traffic-learned-v1`）。
-   - **起點擬合**：`fitOrigin()` 綜合該車所有 `obs` 反推離開路徑起點嘅時間 `t0`（加權中位數過濾離群點後加權平均）。
-   - **速度曲線**：`profile()` 假設加減速度 `1.0 m/s²`，按每段實際距離與當前修正後行車時間解出巡航速度（短段自動退化為三角形曲線），確保車速與時間嚴格吻合。
+3. **純物理運動學先驗與防雪崩線上校正**（[lib/tml-model.js](../lib/tml-model.js)）
+   - **運動學先驗**：`kinematicRunSec()` 純以 OpenStreetMap 站距（[data/tml-track.json](../data/tml-track.json)）配標準鐵路運動學（加減速 `0.9 m/s²`、分級巡航速度 `18 / 22.5 / 28.5 m/s`、每站開關門與對位開銷 `20s`，停站 `DWELL_SEC = 30s`）計算，27 站全程先驗約 **75.3 分鐘**（落於 1 小時 12 分至 1 小時 17 分中央）。
+   - **受保護線上學習**：`learn()` 只採納同一輪新鮮同步看板（`|ΔobservedAt| ≤ 25s`）且雙方 `ttnt ≥ 1`（排除 `ttnt = 0` 停站截斷偏置）嘅相鄰站對，拒收殘差 `> 75s` 樣本，並將每段修正限制於先驗 `±25%`（上限 `±75s`）及物理下限 `≥ 40s`，杜絕閉環錯配雪崩；儲存於 `localStorage` 鍵 `mtr-traffic-learned-v2`（啟動時清理舊 `v1`）。
+   - **起點擬合與速度曲線**：`fitOrigin()` 綜合該車所有 `obs`（已邊緣鎖定者權重較高）反推 `t0`；`profile()` 以 `1.0 m/s²` 解出每段梯形／三角形速度曲線。
 
-4. **身分追蹤與彈簧平滑**（[lib/tml-motion.js](../lib/tml-motion.js)）
-   - 跨快照以方向、目的地及距離（`< 2.6 km`）配對既有列車身分，失去訊號時維持短期滑行（`25s`，近總站最後一站最多 `300s`），並對同方向距離 `< 0.25 km` 嘅重複候選去重。
-   - 透過 `follow()`（120 Hz 固定步長臨界阻尼彈簧，`SPRING = 0.6`、追趕上限 `0.3 s/s`）平滑修正 `t0Disp`，避免列車倒車或跳動。
-   - `withSpacing()` 比較同源頭同方向前車嘅 `t0` 差值與實測班距，若超出 `60s` 以上（且在合理範圍 `2.5×` 班距內），標記為黃色 `班距 +Xs`。
+4. **身分追蹤、月台證據鎖定與總站 FIFO 交接**（[lib/tml-motion.js](../lib/tml-motion.js)）
+   - 跨快照以方向、目的地及距離（`< 2.6 km`）配對既有列車身分；尾段盲區滑行（最長 `360s`）涵蓋**所有目的地**（包括短程終點站）。
+   - 透過 `follow()`（120 Hz 固定步長臨界阻尼彈簧，`SPRING = 0.6`、追趕上限 `0.3 s/s`）平滑修正 `t0Disp`，永不倒車或瞬移。
+   - **平順進站緩衝與月台鎖定**：區分起點 `wait` 與中途站 `dwell`。駛向下游站 $S$ 且新鮮看板仍示 `ttnt ≥ 1` 時，透過目標時鐘下限令彈簧柔和減速漸近（防隧道口急停）；中途站 `dwell` 期間若新鮮看板仍示 `ttnt = 0`，則凍結時鐘等待（上限 `75s`），但一旦 $S$ 站新板消失或下一站 $S_{+1}$ 已見列車推進即刻放行（防死鎖）。
+   - **終點站停留與 FIFO 保護**：總站（`TUM`/`WKS`）抵達後停留最長 `180s`（最少保護 `75s`），僅於同一總站已到站超過 **2 架**車時對非選中列車按 FIFO 提早退場，並保護用戶正揀中（`pickId`）嘅列車；短程終點站抵達後停留 `90s`。
 
-5. **班距與站牌同步**（[assets/app.js](../assets/app.js)、[assets/own-readings.js](../assets/own-readings.js)）
-   - `measuredHeadways()` 計算各站同方向多班車間距之中位數，再取上／下行中位數決定頁首繁忙狀態（`≤ 240s`）及班距分鐘數。
-   - `ownReadings()` 將每個站牌讀數對應到畫面列車 ID，配合 `dotLeft()` 喺圓點開離月台 `> 5m` 後即時隱藏該站「即將」字樣。
+5. **抗跳變全線班距與站牌同步**（[lib/tml-model.js](../lib/tml-model.js)、[assets/app.js](../assets/app.js)、[assets/own-readings.js](../assets/own-readings.js)）
+   - `measuredHeadways()` 排除起點總站雙月台干擾、優先採 `≥ 3` 班車看板並補償首班 `ttnt = 0` 截斷，以跨站 **25% 截尾均值**取代離散中位數，再於 `assets/app.js` 做 EMA 平滑（`α = 0.35`）。
+   - 頁首以四捨五入至一位小數嘅顯示值 **`mins <= 4.0`** 統一界定「繁忙／非繁忙」，確保數字與標籤完全一致。
+   - `ownReadings()` 將每個站牌讀數對應到畫面列車 ID，配合 `dotLeft()` 喺圓點離開月台 `> 5m` 後即時隱藏該站「即將」字樣。
 
 6. **揀中列車嘅全綫到站時間**（[assets/train-schedule.js](../assets/train-schedule.js)）
    - **去程**：每站時間按優先序取「本頁實測通過（`run.passes`，由 [lib/tml-motion.js](../lib/tml-motion.js) 喺每次成功擬合時記錄）＞ 看板實測（`run.train.obs` 經 `model.boardDueMs()`）＞ 模型回填（`run.t0 + cumArrival(path)`）」，標記為 `seen`／`board`／`model`，再經 `monotonic()` 強制每站至少相距 `DWELL_SEC = 30` 秒，杜绝倒退。
@@ -41,7 +42,7 @@
 
 ## 我方假設（唔係港鐵公開標準）
 
-- `TURN_MIN_SEC = 120`：總站折返（司机換端／走月台）嘅工程估計緩衝，用嚟規定「最早可能開返」嘅時刻；唔係港鐵公佈嘅標準，亦唔代表實際班次。佢同 `lib/tml-model.js` 嘅 `TERMINAL_HOLD_SEC = 40`（語義係列車仲企喺月台、未算完成行程）係兩件唔同嘅嘢。
+- `TURN_MIN_SEC = 120`：總站折返（司機換端／走月台）嘅工程估計緩衝，用嚟規定「最早可能開返」嘅時刻；唔係港鐵公佈嘅標準，亦唔代表實際班次。佢同 `lib/tml-model.js` 嘅 `TERMINAL_HOLD_SEC = 180`（總站抵達停留上限，`SHORT_TERMINAL_HOLD_SEC = 90` 為短程終點站停留上限）係兩件唔同嘅嘢。
 - `DWELL_SEC = 30`：每站停站時間，全綫統一假設。
 - `SCHED_HORIZON_MS = 300_000`：總站對向讀數嘅可信視窗（5 分鐘）；超過就當呢啲讀數唔再代表即將開出嘅班車。
 - 下程所有鐘點都係推算，一律以 `~` 標明；上程只有 `model` 級先係推算，`seen`／`board` 級都係實測。

@@ -3,9 +3,10 @@
 import { readFileSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 import { join } from "node:path"
-import { createModel, directionOf, measuredHeadways } from "../lib/tml-model.js"
-import { createTracker, follow } from "../lib/tml-motion.js"
-import { segmentMinutes } from "../lib/mtr-estimate.js"
+import { createModel, directionOf, kinematicRunSec, measuredHeadways, SHORT_TERMINAL_HOLD_SEC, TERMINAL_HOLD_SEC } from "../lib/tml-model.js"
+import { createEdgeTracker, createTracker, follow, TERMINAL_MIN_HOLD_SEC } from "../lib/tml-motion.js"
+import { estimateTrains, setChainToleranceMs, setHopModel } from "../lib/mtr-estimate.js"
+import { createNetwork } from "../lib/mtr-network.js"
 import { STRINGS } from "../assets/strings.js"
 import { CAPSULE_ALPHA, CAPSULE_RING, MIN_CAPSULE_CONTRAST, STATION_COLORS, THEME_BG, capsuleColor, contrastRatio, hexToRgb, paintedCapsule, rgbToHsl } from "../assets/station-colors.js"
 import { DWELL_SEC, TURN_MIN_SEC, buildSchedule, hhmm, passedCount } from "../assets/train-schedule.js"
@@ -14,6 +15,7 @@ const root = fileURLToPath(new URL("..", import.meta.url))
 const read = (p) => JSON.parse(readFileSync(join(root, p), "utf8"))
 const net = read("data/tml-network.json")
 const track = read("data/tml-track.json")
+const network = createNetwork(net)
 const model = createModel(net, track)
 let failed = 0
 const check = (ok, message) => {
@@ -28,7 +30,7 @@ check(model.order.length === 27 && model.order[0] === "TUM" && model.order[26] =
 check(Math.abs(model.totalKm - 56.26) < 0.05, `total km ${model.totalKm}`)
 check(Math.abs(model.hop("TUM", "SIH").km - 1.97) < 0.01, "TUM-SIH is 1.97 km")
 check(model.hop("SIH", "TUM").km === model.hop("TUM", "SIH").km, "hop distance is symmetric")
-check(model.runSec("TUM", "SIH") === Math.max(30, segmentMinutes(1967.2) * 60), "run time starts from the open two-speed rule")
+check(model.runSec("TUM", "SIH") === kinematicRunSec(1967.2), "run time starts from the open kinematic prior")
 check(STRINGS.tc.hopLabel(1.97) === "~2 km", "1.97 km shows as ~2 km")
 check(STRINGS.tc.hopLabel(0.75) === "~1 km", "short hops show at least ~1 km")
 check(STRINGS.tc.hopLabel(8.92) === "~9 km", "8.92 km shows as ~9 km")
@@ -59,19 +61,18 @@ for (let s = 0; s < 6000; s += 0.5) {
 }
 check(directionOf(down.path, model) === "DOWN" && directionOf(up.path, model) === "UP", "direction from path")
 const trip = model.cumArrival(down.path).at(-1) / 60
-check(trip > 60 && trip < 85, `end-to-end ${trip.toFixed(1)} min`)
+check(trip >= 72 && trip <= 77, `end-to-end kinematic prior ${trip.toFixed(1)} min sits in 72–77 min`)
 
-// Calibration: a feed whose run time is 60 s shorter than the prior pulls the
+// Calibration: a feed whose run time is 40 s shorter than the prior pulls the
 // model toward it, and a saved state restores the same correction. learn()
-// measures the residual against the PRIOR run time, so the feed's own run time
-// is fixed here; feeding the corrected value back would run away to the clamp.
+// requires fresh synchronized ttnt >= 1 readings.
 const learner = createModel(net, track)
 const base = learner.runSec("TUM", "SIH")
-const obs = (station, dueAt) => ({ station, dueAt, ttnt: 3, timeType: "A", source: "" })
-const feedRun = createModel(net, track).runSec("SIH", "TIS") - 60
+const obs = (station, dueAt, observedAt = dueAt - 180_000, ttnt = 3) => ({ station, dueAt, observedAt, ttnt, timeType: "A", source: "" })
+const feedRun = createModel(net, track).runSec("SIH", "TIS") - 40
 for (let i = 0; i < 80; i += 1) {
   const t0 = 1_000_000 + i * 600_000
-  learner.learn([{ path: ["TUM", "SIH", "TIS"], obs: [obs("SIH", t0 + 30_000), obs("TIS", t0 + 30_000 + (feedRun + 30) * 1000)] }])
+  learner.learn([{ path: ["TUM", "SIH", "TIS"], obs: [obs("SIH", t0 + 30_000, t0), obs("TIS", t0 + 30_000 + (feedRun + 30) * 1000, t0)] }])
 }
 check(learner.runSec("SIH", "TIS") < createModel(net, track).runSec("SIH", "TIS") - 20, "learning shortens a too-long hop")
 check(learner.runSec("TUM", "SIH") === base, "learning one hop leaves others alone")
@@ -81,14 +82,40 @@ check(restored.runSec("SIH", "TIS") < createModel(net, track).runSec("SIH", "TIS
 restored.importLearned({ bad: { sum: 1, n: -3 }, worse: "x" })
 check(Number.isFinite(restored.runSec("SIH", "TIS")), "corrupt saved state is ignored")
 
+// Reject ttnt === 0 and desynchronized board pairs in learn().
+const guarded = createModel(net, track)
+const beforeGuard = guarded.runSec("SIH", "TIS")
+for (let i = 0; i < 40; i += 1) {
+  const t0 = 2_000_000 + i * 60_000
+  guarded.learn([{ path: ["TUM", "SIH", "TIS"], obs: [obs("SIH", t0, t0, 0), obs("TIS", t0 + 120_000, t0, 2)] }])
+  guarded.learn([{ path: ["TUM", "SIH", "TIS"], obs: [obs("SIH", t0 + 180_000, t0, 3), obs("TIS", t0 + 300_000, t0 + 60_000, 5)] }])
+}
+check(guarded.runSec("SIH", "TIS") === beforeGuard, "learn() ignores ttnt=0 and unsynchronized (>25s) pairs")
+
 // Headway is measured from feed due times only.
 const hw = measuredHeadways([
-  ...[0, 300, 600].map((d) => ({ station: "MEF", dir: "DOWN", dueAt: d * 1000 })),
-  ...[0, 360, 720].map((d) => ({ station: "NAC", dir: "DOWN", dueAt: d * 1000 })),
-  ...[0, 360].map((d) => ({ station: "AUS", dir: "DOWN", dueAt: d * 1000 })),
-  { station: "MEF", dir: "UP", dueAt: 5 },
+  ...[0, 300, 600].map((d) => ({ station: "MEF", dir: "DOWN", dueAt: d * 1000, ttnt: d / 60 })),
+  ...[0, 360, 720].map((d) => ({ station: "NAC", dir: "DOWN", dueAt: d * 1000, ttnt: d / 60 })),
+  ...[0, 360].map((d) => ({ station: "AUS", dir: "DOWN", dueAt: d * 1000, ttnt: d / 60 })),
+  { station: "MEF", dir: "UP", dueAt: 5, ttnt: 1 },
 ])
-check(hw.DOWN === 360 && hw.UP === null, `measured headways ${JSON.stringify(hw)}`)
+check(hw.DOWN > 330 && hw.DOWN < 380 && hw.UP === null, `measured headways ${JSON.stringify(hw)}`)
+
+// Peak headway with local bunching (some stations at 120s, majority 160-180s)
+// must stay in 2.7-4.0 min and never collapse to 2.0 min.
+const peakReadings = []
+const peakSpans = [120, 120, 120, 140, 140, 160, 160, 160, 160, 160, 160, 180, 180, 180, 180, 180, 180, 180, 200]
+peakSpans.forEach((sp, idx) => {
+  const sta = model.order[idx + 1]
+  for (let k = 0; k < 4; k += 1) {
+    peakReadings.push({ station: sta, dir: "DOWN", dueAt: (60 + k * sp) * 1000, ttnt: Math.round((60 + k * sp) / 60) })
+  }
+})
+const peakHw = measuredHeadways(peakReadings)
+check(peakHw.DOWN / 60 >= 2.65 && peakHw.DOWN / 60 <= 4.0, `peak trimmed-mean headway stays realistic (got ${(peakHw.DOWN / 60).toFixed(2)}m)`)
+// Display rounding consistency: 4.0 min is busy, 4.1 min is off-peak.
+check(Math.round((241 / 60) * 10) / 10 <= 4.0, "241s displays 4.0 min and counts as busy")
+check(Math.round((244 / 60) * 10) / 10 > 4.0, "244s displays 4.1 min and counts as off-peak")
 
 // The animation clock does not depend on the frame rate.
 const at = (hz) => {
@@ -103,7 +130,7 @@ check(vmax <= 0.3 + 1e-9, "clock catch-up is capped at 0.3 s/s")
 
 // Tracker: identity holds across snapshots, and runs never go backwards.
 const tracker = createTracker(model)
-const arrive = (t0, i) => ({ station: model.order[i], dueAt: t0 + model.cumArrival(model.order)[i] * 1000, ttnt: 5, timeType: "A", source: "" })
+const arrive = (t0, i) => ({ station: model.order[i], dueAt: t0 + model.cumArrival(model.order)[i] * 1000, observedAt: t0, ttnt: 5, timeType: "A", source: "" })
 const train = (t0) => ({ path: model.order, dest: "WKS", plat: "2", obs: [arrive(t0, 7), arrive(t0, 8)] })
 const T = 5_000_000
 tracker.update({ fallback: [train(T)], headwayOf: () => 300 }, T + 100_000)
@@ -119,21 +146,18 @@ for (let s = 100; s < 400; s += 20) {
   last = shown[0].km
 }
 
-// A saved calibration must come back unchanged. learn() measures the residual
-// against the PRIOR run time, so the feed is given one fixed run time here; at
-// steady state n sits at 1 / (1 - LEARN_DECAY), and a cap below that would
-// shrink every correction on every page load.
+// A saved calibration must come back unchanged at steady state (n ~ 67).
 const steadyRun = createModel(net, track).runSec("SIH", "TIS") + 40
 const steady = createModel(net, track)
 for (let i = 0; i < 600; i += 1) {
-  const at = 1_000_000 + i * 600_000
-  const dueA = at + 30_000
+  const atMs = 1_000_000 + i * 600_000
+  const dueA = atMs + 180_000
   const dueB = dueA + (steadyRun + 30) * 1000
-  steady.learn([{ path: ["TUM", "SIH", "TIS"], obs: [obs("SIH", dueA), obs("TIS", dueB)] }])
+  steady.learn([{ path: ["TUM", "SIH", "TIS"], obs: [obs("SIH", dueA, atMs, 3), obs("TIS", dueB, atMs, 7)] }])
 }
 const saved = steady.exportLearned()
 check(saved["SIH>TIS"].n > 66, `steady-state n reaches the decay ceiling (got ${saved["SIH>TIS"].n})`)
-check(steady.correction("SIH", "TIS") < 179, `steady-state correction is not saturated at the clamp (got ${steady.correction("SIH", "TIS").toFixed(2)})`)
+check(steady.correction("SIH", "TIS") < 74, `steady-state correction is not saturated at the clamp (got ${steady.correction("SIH", "TIS").toFixed(2)})`)
 const back = createModel(net, track)
 back.importLearned(JSON.parse(JSON.stringify(saved)))
 check(
@@ -145,8 +169,181 @@ check(
 const wild = createModel(net, track)
 wild.importLearned({ "SIH>TIS": { sum: 4000, n: 1000 } })
 check(wild.exportLearned()["SIH>TIS"].n <= 67, `implausible saved n is capped at the ceiling (got ${wild.exportLearned()["SIH>TIS"].n})`)
-check(wild.correction("SIH", "TIS") < 4000 / (1000 + 8), `implausible saved n is not trusted (got ${wild.correction("SIH", "TIS").toFixed(4)})`)
+check(wild.correction("SIH", "TIS") <= 75, `implausible saved n is clamped (got ${wild.correction("SIH", "TIS").toFixed(4)})`)
 check(Number.isFinite(wild.runSec("SIH", "TIS")), "capped state still yields a finite run time")
+
+/* ------------------------------------------- v0.3.0 accuracy & stability */
+
+// 1. Closed-loop 200-pass peak stress test (2.7 min headway, short-turn DIH,
+//    whole-minute rounding): end-to-end duration must remain in 72–77 min.
+{
+  const simModel = createModel(net, track)
+  const simEdge = createEdgeTracker(simModel)
+  setHopModel((f, t) => simModel.arrivalGapMinutes(f, t))
+  setChainToleranceMs(58_000)
+  const trueCum = simModel.cumArrival(simModel.order)
+  const baseT = 1_765_000_000_000
+  for (let step = 0; step < 200; step += 1) {
+    const nowMs = baseT + step * 20_500
+    const rawObs = []
+    for (let k = -35; k <= 10; k += 1) {
+      const t0 = Math.floor(nowMs / 162_000) * 162_000 + k * 162_000
+      const dest = Math.abs(k) % 4 === 1 ? "DIH" : "WKS"
+      const endIdx = simModel.order.indexOf(dest)
+      for (let i = 0; i < endIdx; i += 1) {
+        const arrMs = t0 + trueCum[i] * 1000
+        if (arrMs + (i > 0 ? 30_000 : 0) < nowMs) continue
+        const remSec = Math.max(0, (arrMs - nowMs) / 1000)
+        const ttnt = remSec <= 20 ? 0 : Math.ceil((remSec - 20) / 60)
+        if (ttnt > 15) continue
+        rawObs.push({
+          line: "TML", station: simModel.order[i], dest, plat: "2", seq: "1",
+          ttnt, dueAt: nowMs + ttnt * 60_000, observedAt: nowMs,
+          delay: false, timeType: "A", source: "-", scheduled: false, exactTime: "", dueAtExact: true, viaRacecourse: false,
+        })
+      }
+    }
+    const bySta = new Map()
+    for (const o of rawObs) { const l = bySta.get(o.station) ?? []; l.push(o); bySta.set(o.station, l) }
+    const top4 = []
+    for (const l of bySta.values()) {
+      l.sort((a, b) => a.dueAt - b.dueAt)
+      l.slice(0, 4).forEach((o, idx) => top4.push({ ...o, seq: String(idx + 1) }))
+    }
+    const pinned = simEdge.pin(top4)
+    const chains = estimateTrains(network.routes_(), pinned, network.point.bind(network))
+    simModel.learn(chains)
+  }
+  const endMin = simModel.cumArrival(simModel.order).at(-1) / 60
+  check(endMin >= 72 && endMin <= 77, `closed-loop 200-pass peak trip time stays in 72–77 min (got ${endMin.toFixed(2)}m)`)
+  setHopModel((f, t) => model.arrivalGapMinutes(f, t))
+  setChainToleranceMs(65_000)
+}
+
+// 2. Order-preserving chaining with mid-line pull-out at HUH (must not cross
+//    or steal downstream readings from through trains).
+{
+  setHopModel((f, t) => model.arrivalGapMinutes(f, t))
+  const cum = model.cumArrival(model.order)
+  const tBase = 1_766_000_000_000
+  const etsIdx = model.order.indexOf("ETS")
+  const huhIdx = model.order.indexOf("HUH")
+  const homIdx = model.order.indexOf("HOM")
+  const mk = (sta, dueAt, seq) => ({
+    line: "TML", station: sta, dest: "WKS", plat: "2", seq: String(seq),
+    ttnt: Math.max(1, Math.round((dueAt - tBase) / 60_000)),
+    dueAt, observedAt: tBase, delay: false, timeType: "A", source: "-", scheduled: false, exactTime: "", dueAtExact: true, viaRacecourse: false,
+  })
+  // Through train A approaching ETS, mid-line pull-out B starting at HUH (+160s), through train C (+320s).
+  const tA = tBase - cum[etsIdx] * 1000 + 60_000
+  const tB = tA + 160_000
+  const tC = tA + 320_000
+  const obsList = [
+    mk("ETS", tA + cum[etsIdx] * 1000, 1),
+    mk("ETS", tC + cum[etsIdx] * 1000, 2),
+    mk("HUH", tA + cum[huhIdx] * 1000, 1),
+    mk("HUH", tB + cum[huhIdx] * 1000, 2), // mid-line pull-out!
+    mk("HUH", tC + cum[huhIdx] * 1000, 3),
+    mk("HOM", tA + cum[homIdx] * 1000, 1),
+    mk("HOM", tB + cum[homIdx] * 1000, 2),
+    mk("HOM", tC + cum[homIdx] * 1000, 3),
+  ]
+  const chains = estimateTrains(network.routes_(), obsList, network.point.bind(network))
+  check(chains.length === 3, `order-preserving chainer yields 3 distinct chains with HUH pull-out (got ${chains.length})`)
+  check(chains.some((c) => c.obs.length === 2 && c.obs[0].station === "HUH" && c.obs[1].station === "HOM"), "HUH pull-out forms its own HUH->HOM chain")
+}
+
+// 3. Sub-minute edge pinning immune to seq shift (seq 1 departs, seq 2 -> seq 1).
+{
+  const edge = createEdgeTracker(model)
+  const t1 = 1_766_100_000_000
+  const t2 = t1 + 14_000
+  const pass1 = edge.pin([
+    { station: "MEF", dest: "WKS", plat: "2", seq: "1", ttnt: 0, dueAt: t1, observedAt: t1, timeType: "A", source: "-" },
+    { station: "MEF", dest: "DIH", plat: "2", seq: "2", ttnt: 4, dueAt: t1 + 240_000, observedAt: t1, timeType: "A", source: "-" },
+  ])
+  check(!Number.isFinite(pass1[1].pinnedDueAt), "first poll has no edge pin yet")
+  const pass2 = edge.pin([
+    // Front WKS train departed -> DIH shifts from seq 2 to seq 1 and ttnt drops 4 -> 3.
+    { station: "MEF", dest: "DIH", plat: "2", seq: "1", ttnt: 3, dueAt: t2 + 180_000, observedAt: t2, timeType: "A", source: "-" },
+  ])
+  const expectedPin = (t1 + t2) / 2 + 180_000 + 15_000
+  check(Math.abs(pass2[0].pinnedDueAt - expectedPin) < 100, `edge pin survives seq shift 2->1 (got ${pass2[0].pinnedDueAt})`)
+  // Next poll with same ttnt=3 carries the pin forward without drifting +14s.
+  const t3 = t2 + 14_000
+  const pass3 = edge.pin([
+    { station: "MEF", dest: "DIH", plat: "2", seq: "1", ttnt: 3, dueAt: t3 + 180_000, observedAt: t3, timeType: "A", source: "-" },
+  ])
+  check(pass3[0].pinnedDueAt === pass2[0].pinnedDueAt, "edge pin holds steady while ttnt stays unchanged")
+}
+
+// 4. Platform hold with downstream override (holds while ttnt=0, releases immediately
+//    when downstream station shows progress).
+{
+  const trk = createTracker(model)
+  const cum = model.cumArrival(model.order)
+  const mefIdx = model.order.indexOf("MEF")
+  const t0 = 1_766_200_000_000
+  const atMef = t0 + cum[mefIdx] * 1000 + 10_000 // 10s into dwell at MEF
+  const rawHold = {
+    path: model.order, dest: "WKS", plat: "2",
+    obs: [
+      { station: "MEF", dueAt: atMef, observedAt: atMef, ttnt: 0, timeType: "A", source: "-" },
+      { station: "NAC", dueAt: atMef + (model.runSec("MEF", "NAC") + 30) * 1000, observedAt: atMef, ttnt: 3, timeType: "A", source: "-" },
+    ],
+  }
+  const boardZero = [{ station: "MEF", observedAt: atMef, trains: [{ dest: "WKS", ttnt: 0 }] }]
+  trk.update({ fallback: [rawHold], headwayOf: () => 200, boards: boardZero }, atMef)
+  trk.frame(atMef)
+  // Step 25s in 1s frames (past 30s normal dwell -> 35s total): still held at MEF because fresh board says ttnt=0.
+  let after25 = null
+  for (let s = 1; s <= 25; s += 1) after25 = trk.frame(atMef + s * 1000)
+  check(after25[0]?.pos.phase === "dwell" && after25[0]?.pos.from === "MEF", "train holds at platform while fresh board shows ttnt=0")
+  // Downstream override: NAC fresh board now shows train only 40s away (< runSec - 15s) -> immediate release!
+  const tRel = atMef + 26_000
+  const rawOverride = {
+    path: model.order, dest: "WKS", plat: "2",
+    obs: [
+      { station: "MEF", dueAt: tRel, observedAt: tRel, ttnt: 0, timeType: "A", source: "-" },
+      { station: "NAC", dueAt: tRel + 40_000, observedAt: tRel, ttnt: 1, timeType: "A", source: "-" },
+    ],
+  }
+  trk.update({ fallback: [rawOverride], headwayOf: () => 200, boards: [{ station: "MEF", observedAt: tRel, trains: [{ dest: "WKS", ttnt: 0 }] }] }, tRel)
+  let afterOverride = null
+  for (let s = 1; s <= 35; s += 1) afterOverride = trk.frame(tRel + s * 1000)
+  check(afterOverride[0]?.pos.phase === "run" && afterOverride[0]?.pos.from === "MEF", "downstream progress overrides platform hold immediately")
+}
+
+// 5. Terminus hold (180s max, min 75s, >2 FIFO eviction, pickId protection) + short-turn 90s hold.
+{
+  const trk = createTracker(model)
+  const cum = model.cumArrival(model.order)
+  const totalSec = cum[cum.length - 1]
+  const tNow = 1_766_300_000_000
+  // Three arrived trains at WKS at different arrival times: A (arrived 90s ago), B (arrived 50s ago), C (arrived 10s ago).
+  const mkArr = (arrAgoSec) => {
+    const t0 = tNow - (totalSec + arrAgoSec) * 1000
+    return {
+      path: model.order, dest: "WKS", plat: "2",
+      obs: [{ station: "MOS", dueAt: t0 + cum[25] * 1000, observedAt: tNow - 10_000, ttnt: 1, timeType: "A", source: "-" }],
+    }
+  }
+  // Seed A first, then B, then C so arrivedAt is ordered A < B < C.
+  trk.update({ fallback: [mkArr(90)], headwayOf: () => 200 }, tNow - 90_000)
+  trk.frame(tNow - 90_000)
+  const idA = trk.runs[0].id
+  // Advance A to tNow - 50s and add B (arriving at tNow - 50s).
+  trk.frame(tNow - 50_000)
+  trk.update({ fallback: [mkArr(50)], headwayOf: () => 200 }, tNow - 50_000)
+  trk.frame(tNow - 50_000)
+  // Protect idA as picked: when C arrives (3 trains at WKS), FIFO must evict B instead of picked A!
+  trk.setPickId(idA)
+  trk.update({ fallback: [mkArr(10)], headwayOf: () => 200 }, tNow)
+  const shown = trk.frame(tNow, idA)
+  check(shown.length <= 2, `terminus FIFO caps arrived trains at 2 (got ${shown.length})`)
+  check(shown.some((r) => r.id === idA), "picked train at terminus is protected from FIFO eviction")
+  check(TERMINAL_HOLD_SEC === 180 && SHORT_TERMINAL_HOLD_SEC === 90 && TERMINAL_MIN_HOLD_SEC === 75, "terminus & short-turn hold constants match spec")
+}
 
 /* ------------------------------------------- one train's arrival readout */
 

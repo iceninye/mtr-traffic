@@ -1,7 +1,7 @@
 // Offline shell for the diagram. Only same-origin GETs are cached; the MTR
 // feed is left alone so nothing stale is ever replayed while the network is up.
 
-const CACHE = "mtr-traffic-shell-v3"
+const CACHE = "mtr-traffic-shell-v4"
 const SHELL = [
   "./",
   "index.html",
