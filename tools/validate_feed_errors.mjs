@@ -2,6 +2,7 @@
 //   node tools/validate_feed_errors.mjs
 // The live MTR API cannot be reached offline, so fetch is stubbed.
 import { createFeed } from "../lib/mtr-feed.js"
+import { readNotice, readSchedule } from "../lib/mtr-schedule.js"
 
 const network = { queries: () => [{ line: "TML", station: "TUM" }] }
 const base = { estimateTrains: () => [] }
@@ -124,5 +125,93 @@ for (const [name, fetchImpl, readSchedule, want] of cases) {
   if (!ok) bad += 1
   console.log(`${ok ? "ok  " : "FAIL"} persistent partial failures keep healthy boards alive: boards=${snap.boards.length}/19, ok=${snap.ok}`)
 }
+
+// ---------------------------------------------------------------------------
+// Parser conformance with Next_Train_DataDictionary_v1.7 (see lib/mtr-schedule.js).
+// The dictionary types plat/seq as Numbers, calls ttnt/valid/source "Dummy",
+// and makes isdelay an optional envelope string. Live TML reads on 2026-12-10
+// sent everything as strings and never sent timetype/route, so both shapes
+// have to parse and an absent field must never read as "on time".
+const CLOCK = "2026-12-10 00:44:52"
+const row = (over = {}) => ({ seq: "1", dest: "WKS", plat: "2", time: "2026-12-10 00:47:52", ttnt: "3", valid: "Y", source: "-", ...over })
+const payload = (rows, over = {}) => ({
+  status: 1,
+  message: "successful",
+  curr_time: CLOCK,
+  sys_time: CLOCK,
+  isdelay: "N",
+  data: { "TML-DIH": { curr_time: CLOCK, sys_time: CLOCK, UP: [], DOWN: rows } },
+  ...over,
+})
+const parse = (rows, over) => readSchedule(payload(rows, over), "TML", "DIH")
+const protocol = []
+const expect = (name, ok, detail = "") => { protocol.push([name, ok, detail]) }
+
+// A plain board still parses exactly as before.
+{
+  const out = parse([row()])
+  const train = out?.board?.trains?.[0]
+  expect("plain row parses", out?.observations?.length === 1 && train.ttnt === 3 && train.plat === "2" && train.dest === "WKS" && train.delay === false, JSON.stringify(train))
+}
+// plat: documented as Numbers, sent as strings; anything else is unknown.
+{
+  expect("plat number is kept", parse([row({ plat: 2 })])?.board?.trains?.[0]?.plat === "2")
+  expect("plat string is kept", parse([row({ plat: "4" })])?.board?.trains?.[0]?.plat === "4")
+  expect("plat non-integer is unknown", parse([row({ plat: 2.5 })])?.board?.trains?.[0]?.plat === "")
+  expect("plat garbage is unknown", parse([row({ plat: "P2" })])?.board?.trains?.[0]?.plat === "")
+}
+// valid: Dummy field, so only an explicit negative withholds a row.
+{
+  for (const value of ["N", "n", "no", "false", "0", false, 0]) {
+    expect(`valid ${JSON.stringify(value)} withheld`, parse([row({ valid: value })])?.observations?.length === 0)
+  }
+  for (const value of ["Y", "y", true, undefined]) {
+    expect(`valid ${JSON.stringify(value)} kept`, parse([row({ valid: value })])?.observations?.length === 1)
+  }
+}
+// ttnt: Dummy field, so a usable `time` decides; only a row with neither goes.
+{
+  const onlyTime = parse([row({ ttnt: undefined })])?.board?.trains?.[0]
+  expect("ttnt missing falls back to time", onlyTime?.ttnt === 3 && onlyTime?.dueAtExact === true, JSON.stringify(onlyTime))
+  expect("ttnt malformed falls back to time", parse([row({ ttnt: "x" })])?.board?.trains?.[0]?.ttnt === 3)
+  expect("ttnt out of range falls back to time", parse([row({ ttnt: "120", time: "2026-12-10 01:44:52" })])?.board?.trains?.[0]?.ttnt === 60)
+  expect("no ttnt and no time drops the row", parse([row({ ttnt: undefined, time: "" })])?.observations?.length === 0)
+  expect("derived minutes beyond our 0..90 bound drop the row", parse([row({ ttnt: undefined, time: "2026-12-10 03:44:52" })])?.observations?.length === 0)
+  expect("derived minutes before the board clock drop the row", parse([row({ ttnt: undefined, time: "2026-12-10 00:40:52" })])?.observations?.length === 0)
+}
+// isdelay: optional envelope string, three states.
+{
+  expect("isdelay Y is delayed", parse([row()], { isdelay: "Y" })?.board?.trains?.[0]?.delay === true)
+  expect("isdelay N is on time", parse([row()], { isdelay: "N" })?.board?.trains?.[0]?.delay === false)
+  expect("isdelay absent is unknown", parse([row()], { isdelay: undefined })?.board?.trains?.[0]?.delay === null)
+  expect("station-level isdelay Y wins", parse([row()], { isdelay: "N", data: { "TML-DIH": { curr_time: CLOCK, sys_time: CLOCK, isdelay: "Y", UP: [], DOWN: [row()] } } })?.board?.trains?.[0]?.delay === true)
+}
+// status 0 is an alert even when rows are attached: no board, a notice.
+{
+  const alert = payload([row()], { status: 0, message: "特別服務安排", url: "https://www.mtr.com.hk/alert" })
+  expect("status 0 withholds the board", readSchedule(alert, "TML", "DIH") === null)
+  const notice = readNotice(alert)
+  expect("status 0 becomes a notice", notice?.message === "特別服務安排" && notice?.url === "https://www.mtr.com.hk/alert", JSON.stringify(notice))
+  expect("status \"0\" is also an alert", readSchedule(payload([row()], { status: "0" }), "TML", "DIH") === null)
+  expect("status 1 is not a notice", readNotice(payload([row()])) === null)
+  expect("notice url must be http(s)", readNotice(payload([], { status: 0, url: "javascript:alert(1)" }))?.url === "")
+  expect("absent status is not an alert", readNotice({ data: {} }) === null)
+}
+// The alert text can sit on the station block instead of the envelope.
+{
+  const out = parse([row()], { data: { "TML-DIH": { curr_time: CLOCK, sys_time: CLOCK, message: "特別服務安排", UP: [], DOWN: [row()] } } })
+  expect("block message wins over envelope", out?.board?.message === "特別服務安排", JSON.stringify(out?.board?.message))
+  expect("successful is not a message", parse([row()])?.board?.message === "")
+}
+// A board for another station is not this station's.
+{
+  expect("other station block is not read", readSchedule(payload([row()]), "TML", "TUM") === null)
+}
+
+for (const [name, ok, detail] of protocol) {
+  if (!ok) bad += 1
+  console.log(`${ok ? "ok  " : "FAIL"} ${name}${ok || !detail ? "" : ` — ${detail}`}`)
+}
+console.log(`protocol conformance: ${protocol.filter(([, ok]) => ok).length}/${protocol.length} passed`)
 
 process.exit(bad ? 1 : 0)
