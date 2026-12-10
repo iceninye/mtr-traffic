@@ -646,9 +646,13 @@ svg.diagram {
 .sc-links li { margin: 3px 0; font-size: 13px; }
 .sc-links a { color: var(--text); }
 
-/* A station row is a button now, so it takes a focus ring like one. */
+/* A station row is a button now, so it takes a focus ring like one. The ring
+   is drawn on any focus, not only on :focus-visible: the row stays marked as
+   the station whose card is open, and a programmatic focus (the card handing
+   focus back on close) must not land on an invisible ring. */
 .dg-row { cursor: pointer; }
 .dg-row:focus { outline: none; }
+.dg-row:focus .dg-row-bg,
 .dg-row:focus-visible .dg-row-bg { stroke: var(--text); stroke-width: 1.6; }
 
 /* ---------- visual polish ----------
