@@ -504,10 +504,13 @@ svg.diagram {
 
 .scard {
   position: fixed;
-  left: 50%;
+  /* Centred with auto margins, not a transform: 100vw includes the scrollbar
+     and would push the card a few pixels off the left edge on a phone. */
+  left: 0;
+  right: 0;
   bottom: 0;
-  transform: translateX(-50%);
-  width: min(100vw, 640px);
+  margin: 0 auto;
+  width: min(100%, 640px);
   max-height: 62vh;
   display: flex;
   flex-direction: column;
