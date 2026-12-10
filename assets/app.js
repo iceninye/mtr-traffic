@@ -17,9 +17,10 @@ import { createModel, measuredHeadways } from "../lib/tml-model.js"
 import { createEdgeTracker, createTracker } from "../lib/tml-motion.js"
 import { createProxyFetch } from "../lib/mtr-proxy.js"
 import { STRINGS } from "./strings.js"
-import { escapeHtml, prefersDarkMode, readPref, writePref } from "./helpers.js"
+import { escapeHtml, prefersDarkMode, readPref, sortByDue, writePref } from "./helpers.js"
 import { ownReadings } from "./own-readings.js"
 import { STATION_COLORS, capsuleColor } from "./station-colors.js"
+import { createStationCard } from "./station-card.js"
 import { buildSchedule, passedCount, hhmm } from "./train-schedule.js"
 
 // Chinese only.
@@ -48,7 +49,10 @@ const COL_W = 70
 const COL_GAP = 4
 const TRAIN_R = 9
 const TRAIN_SPACING = 21
-const MAX_TTNT = 3
+// How many upcoming trains the two right-hand columns list. The boards still
+// carry every train the feed sends (up to 4) and the headway maths reads all
+// of them; this only trims what the diagram prints.
+const MAX_TTNT = 2
 // Only trains whose gap to the one in front is this much longer than the
 // line's measured headway get a tag.
 const GAP_SHOW_SEC = 60
@@ -56,7 +60,7 @@ const GAP_SHOW_SEC = 60
 const PICK_GONE_MS = 8_000
 // Displayed headway (rounded to 1 decimal) at or under 4.0 min is busy.
 const BUSY_HEADWAY_MIN = 4.0
-const BUILD = { version: "0.3.0", commit: "dev" }
+const BUILD = { version: "0.4.0", commit: "dev" }
 
 const COLORS = { UP: "var(--up)", DOWN: "var(--down)" }
 
@@ -82,6 +86,7 @@ const els = {
   period: document.getElementById("period"),
   periodText: document.getElementById("period-text"),
   pickBar: document.getElementById("pick-bar"),
+  stationCard: document.getElementById("station-card"),
   alert: document.getElementById("alert"),
   svg: document.getElementById("diagram"),
   pauseBtn: document.getElementById("pause-btn"),
@@ -117,6 +122,10 @@ let feedProxy = ""
 let order = []
 let stationY = new Map()
 let trainNodes = new Map()
+let card = null
+// data/tml-stations-info.json, fetched the first time a station is tapped.
+let stationsInfo = null
+let stationsInfoPromise = null
 
 const t = () => STRINGS[LANG]
 
@@ -147,6 +156,14 @@ async function boot() {
 
   applyStrings()
   buildDiagram()
+  card = createStationCard({
+    host: els.stationCard,
+    strings: t,
+    name: (code) => network.name(code, LANG),
+    nameEn: (code) => network.name(code, "en"),
+    interchange: INTERCHANGE,
+    escapeHtml,
+  })
   wireControls()
   render()
 
@@ -170,6 +187,42 @@ async function fetchJson(url) {
   const response = await fetch(url)
   if (!response.ok) throw new Error(`${url}: ${response.status}`)
   return response.json()
+}
+
+// The station card's static data is only needed once a station is tapped, so
+// it is fetched on first use and kept for the session. A missing or unreadable
+// file leaves the card working with the live board alone.
+function loadStationsInfo() {
+  stationsInfoPromise ??= fetchJson("data/tml-stations-info.json").catch(() => null)
+  return stationsInfoPromise
+}
+
+function boardsByStation() {
+  const map = new Map()
+  for (const board of state.data?.boards ?? []) map.set(board.station, board)
+  return map
+}
+
+function cardPayload(code) {
+  const board = boardsByStation().get(code)
+  return {
+    info: stationsInfo?.stations?.[code] ?? null,
+    meta: stationsInfo?.meta ?? null,
+    // The card lists every train the board sends (up to 4), not the two the
+    // right-hand columns print.
+    up: boardTrains(board, "UP"),
+    down: boardTrains(board, "DOWN"),
+  }
+}
+
+async function openStationCard(code) {
+  if (!card) return
+  card.open(code, cardPayload(code))
+  if (stationsInfo === null) {
+    stationsInfo = await loadStationsInfo()
+    // The card may have been closed, or another station opened, meanwhile.
+    if (card.isOpen() && card.code() === code) card.open(code, cardPayload(code))
+  }
 }
 
 // One refresh chain, never overlapping. After a failure it retries sooner
@@ -320,6 +373,7 @@ function applyStrings() {
     `<p>${s.source}</p>` +
     `<p>${s.osmCredit} · <a href="${s.osmLicenseUrl}" target="_blank" rel="noopener">${s.osmLicense}</a>` +
     ` · <a href="${s.wikiCreditUrl}" target="_blank" rel="noopener">${s.wikiCredit}</a>` +
+    ` · <a href="${s.footFacilitiesUrl}" target="_blank" rel="noopener">${s.footFacilities}</a>` +
     ` · <a href="${s.noticeUrl}" target="_blank" rel="noopener">${s.noticeLabel}</a></p>` +
     `<p>${s.disclaimer}</p>` +
     `<p id="build">v${BUILD.version} · commit ${buildCommitMarkup()}</p>`
@@ -507,7 +561,13 @@ function buildDiagram() {
   const rows = make("g")
   for (const code of order) {
     const y = stationY.get(code)
-    const group = make("g", { class: "dg-row", "data-code": code })
+    const group = make("g", {
+      class: "dg-row",
+      "data-code": code,
+      tabindex: "0",
+      role: "button",
+      "aria-label": s.cardRowLabel(network.name(code, LANG), network.name(code, "en")),
+    })
     group.append(make("rect", { x: 0, y: y - 22, width, height: 44, class: "dg-row-bg" }))
     // Station: one capsule across both tracks, like a platform.
     group.append(make("rect", { x: TRACK_UP_X - 9, y: y - 7, width: TRACK_DN_X - TRACK_UP_X + 18, height: 14, rx: 7, class: "dg-station" }))
@@ -701,9 +761,7 @@ function render() {
   if (!network || !model) return
   const s = t()
   const now = Date.now()
-  const boards = new Map()
-  for (const board of state.data?.boards ?? []) boards.set(board.station, board)
-
+  const boards = boardsByStation()
   // A selection lost because the train left service is reported briefly, then
   // the header returns to the line view on its own.
   const run = pickedRun()
@@ -748,13 +806,20 @@ function render() {
         continue
       }
       const list = boardTrains(board, dir)
-      for (const train of list) if (train.delay) delayed += 1
-      const shown = list.slice(0, MAX_TTNT).map((train) => (train.ttnt <= 0 ? s.due : String(train.ttnt)))
+      // Nearest first. The feed's row order is not guaranteed, so "the next
+      // two" has to be picked by clock; `list` itself is left alone because
+      // the headway maths and the picked-train rows read the raw readings.
+      const ordered = sortByDue(list)
+      for (const train of ordered) if (train.delay === true) delayed += 1
+      const shown = ordered.slice(0, MAX_TTNT).map((train) => (train.ttnt <= 0 ? s.due : String(train.ttnt)))
       node.textContent = shown.length ? shown.join("\u2002") : "—"
-      const first = list[0]
+      const first = ordered[0]
       node.dataset.tone = !first ? "none" : first.ttnt <= 0 ? "now" : first.ttnt <= 3 ? "soon" : "far"
     }
   }
+
+  // The open station card follows the same board the diagram paints.
+  if (card?.isOpen()) card.update(cardPayload(card.code()))
 
   const posted = feed?.notice
   if (posted) {
@@ -832,7 +897,7 @@ function syncTrains() {
         trainNodes.set(run.id, node)
       }
       node.setAttribute("transform", `translate(${x} ${y.toFixed(1)})`)
-      node.dataset.delay = run.delay ? "1" : "0"
+      node.dataset.delay = run.delay === true ? "1" : "0"
       node.dataset.short = isShortTrip(run) ? "1" : "0"
       node.dataset.phase = run.pos.phase
       node.dataset.level = String(lateLevel(run))
@@ -931,29 +996,47 @@ function wireControls() {
       render()
     })
   }
-  // One delegated listener covers every chip, including the ones drawn later:
-  // tapping the same train again, tapping empty diagram space, or Escape all
-  // leave the selection.
+  // One delegated listener covers every chip and station row, including the
+  // ones drawn later: tapping the same train again, tapping empty diagram
+  // space, or Escape all leave the selection. A station row opens its card
+  // and keeps any picked train, so both views can be read side by side.
   els.svg.addEventListener("click", (event) => {
     const chip = event.target.closest?.(".dg-train")
-    if (!chip) {
-      clearPick(false)
+    if (chip) {
+      setPick(chip.dataset.id)
       return
     }
-    setPick(chip.dataset.id)
+    const row = event.target.closest?.(".dg-row")
+    if (row) {
+      openStationCard(row.dataset.code)
+      return
+    }
+    clearPick(false)
+  })
+  els.stationCard.addEventListener("click", (event) => {
+    if (event.target.closest(".sc-close")) card?.close()
   })
   els.pickBar.addEventListener("click", (event) => {
     if (event.target.closest(".pk-exit")) clearPick(false)
   })
   document.addEventListener("keydown", (event) => {
     if (event.key === "Escape") {
+      // The card is the topmost thing on screen, so it closes first.
+      if (card?.close()) return
       clearPick(false)
       return
     }
-    const chip = document.activeElement?.closest?.(".dg-train")
+    const active = document.activeElement
+    const chip = active?.closest?.(".dg-train")
     if (chip && (event.key === "Enter" || event.key === " ")) {
       event.preventDefault()
       setPick(chip.dataset.id)
+      return
+    }
+    const row = active?.closest?.(".dg-row")
+    if (row && (event.key === "Enter" || event.key === " ")) {
+      event.preventDefault()
+      openStationCard(row.dataset.code)
     }
   })
   // Rebuild when the diagram's width changes, including the first time it

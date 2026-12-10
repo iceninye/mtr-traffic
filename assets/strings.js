@@ -79,5 +79,29 @@ export const STRINGS = {
     wikiCreditUrl: "https://zh.wikipedia.org/wiki/Template:%E6%B8%AF%E9%90%B5%E8%BB%8A%E7%AB%99%E9%A1%8F%E8%89%B2",
     // Rough OSM track distance only; the layout still uses the exact figure.
     hopLabel: (km) => `~${Math.max(1, Math.round(km))} km`,
+    // ---------------------------------------------------------- station card
+    // Tapping a station row opens this panel. Everything in it is public:
+    // the board for that station, the barrier-free snapshot and MTR's own
+    // published PDFs.
+    cardClose: "關閉車站資訊",
+    cardRowLabel: (tc, en) => `${tc}（${en}）車站資訊`,
+    cardInterchange: "可轉乘",
+    cardTrainsTitle: "近期班次",
+    cardTrainsNone: "暫無班次資料",
+    cardTo: (dest) => `往 ${dest}`,
+    cardMinutes: (n) => `${n} 分`,
+    cardFacilities: "無障礙設施",
+    cardFacilitiesNone: "暫無設施資料",
+    cardSnapshot: (date) => `公開資料快照：${date}（data.gov.hk）`,
+    cardLinksTitle: "港鐵公開檔案",
+    cardLayoutZh: "車站內部佈局圖（中文 PDF）",
+    cardMapZh: "車站周邊地圖（中文 PDF）",
+    cardLayoutEn: "Station layout (PDF, English)",
+    cardMapEn: "Surroundings map (PDF, English)",
+    cardServices: "港鐵服務及設施",
+    cardDataGov: "設施資料來源（data.gov.hk）",
+    // Footer line for the barrier-free snapshot (NOTICE.md section 6).
+    footFacilities: "車站設施來自 data.gov.hk",
+    footFacilitiesUrl: "https://data.gov.hk/tc-data/dataset/b1c7f064-21e1-4229-984d-f59a9bfeedf5",
   },
 }

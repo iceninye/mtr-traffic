@@ -1,6 +1,6 @@
 # 資料格式與來源說明
 
-`mtr-traffic` 的 `data/` 目錄只包含三個公開／開源靜態設定檔，**完全不含任何港鐵內部時間表、Duty Sheet、運行時間或設施資料**。
+`mtr-traffic` 的 `data/` 目錄只包含四個公開／開源靜態檔案，**完全不含任何港鐵內部時間表、Duty Sheet、運行時間或設施資料**。
 
 ## 1. `data/tml-network.json`
 
@@ -24,12 +24,48 @@
 
 - `feedProxy`：可選嘅 Cloudflare Worker 邊緣快取網址（預設 `""`，即瀏覽器直接向 `rt.data.gov.hk` 查詢 27 個站）。
 
-## 4. 瀏覽器本地儲存（`localStorage`）
+## 4. `data/tml-stations-info.json`
+
+由 [tools/build_station_info.py](../tools/build_station_info.py) 從 data.gov.hk 公開資料集（見 NOTICE 第 6 節）生成，供車站卡使用：
+
+- `meta.version`：資料格式版本（目前 `1`）。
+- `meta.snapshot`：來源 CSV 伺服器回報嘅 `Last-Modified` 日期（`2023-06-24`），站卡會照實顯示。
+- `meta.sources`：三個原始 CSV 與資料集頁面。
+- `meta.attribution`：為 v0.5.0 預留（地政總署／OSM 署名），v0.4.0 為空物件。
+- `stations[code]`：
+  - `id`：港鐵公開檔案入面嘅車站編號（例：`DIH` = `11`）。
+  - `links`：`layoutZh`／`mapZh`／`layoutEn`／`mapEn`（已核實可用嘅港鐵公開 PDF）、`services`（港鐵服務及設施頁）、`data`（資料集頁）。
+  - `facilities[]`：只收 `Value = Y` 嘅無障礙項目，每項 `k`（項目代碼，容許 `VIn1`／`HIn1` 形式）、`g`（分類 `AJ`／`MJ`／`HJ`／`VJ`）、`zh`（中文名，已還原 HTML entity）、`cat`（分類名）、`exitsZh`（港鐵原文出口說明，冇則為 `null`）。
+  - `exits[]`：**v0.5.0 預留**，v0.4.0 固定為空陣列。
+
+### v0.5.0 介面契約（`exits`）
+
+`exits[]` 只准**新增**欄位，唔准改既有欄位語意；未知值用 `null` 或省略，唔好用空字串佔位。
+
+```jsonc
+{
+  "id": "A2",                      // 該站出口代號（大寫字母 + 可選數字）
+  "name": "A2 出口",               // 顯示名（繁體中文）
+  "nameEn": "Exit A2",             // 可缺
+  "lat": 22.3398,                  // 坐標只可來自 OSM entrance／exit node
+  "lng": 114.2018,                 // （data.gov.hk 同地政總署皆無出口坐標）
+  "src": "osm",                    // "osm" | "mtr-bf" | "layout-pdf"
+  "osmId": "node/1234567890",      // src === "osm" 時必填
+  "accessible": ["lift", "ramp"],  // 由 facilities[].exitsZh 串聯
+  "landmarks": [{ "n": "鑽石山站", "c": "place", "m": 32 }]
+}
+```
+
+- `meta.version` 升為 `2` 時，前端只讀自己支援嘅版本，遇到更高版本要降級顯示已有欄位而唔可以崩潰。
+- `src` 為枚舉字串，新增來源要擴枚舉，唔可以複用既有值嘅語意。
+- `landmarks[].m` 為整數公尺；每站建議 12 筆以內（實測含經緯度約 24 KB／gzip 5.7 KB，去坐標約 14 KB／gzip 3 KB）。
+
+## 5. 瀏覽器本地儲存（`localStorage`）
 
 - `mtr-traffic-paused`：記錄用戶是否暫停更新（`"1"` / `"0"`）。
 - `mtr-traffic-learned-v2`：儲存由公開 API 學到嘅各方向站間行車時間修正（`{ "FROM>TO": { sum, n } }`，配合運動學先驗與 `ttnt ≥ 1` 過濾），供重新載入頁面時暖啟動；啟動時會自動清理舊 `mtr-traffic-learned-v1`。
 
-## 5. 車站顏色（`assets/station-colors.js`，唔喺 `data/`）
+## 6. 車站顏色（`assets/station-colors.js`，唔喺 `data/`）
 
 - **來源**：中文維基百科公開頁面 `Module:Adjacent stations/港鐵` 與 `Template:港鐵車站顏色`（兩份表完整抄錄喺 [`docs/mtr_code_artifact.md`](mtr_code_artifact.md)）。
 - **授權**：CC BY-SA 4.0；署名同改作聲明見 [`NOTICE.md`](../NOTICE.md) 第 5 節。

@@ -1,7 +1,7 @@
 // Offline shell for the diagram. Only same-origin GETs are cached; the MTR
 // feed is left alone so nothing stale is ever replayed while the network is up.
 
-const CACHE = "mtr-traffic-shell-v4"
+const CACHE = "mtr-traffic-shell-v5"
 const SHELL = [
   "./",
   "index.html",
@@ -12,6 +12,7 @@ const SHELL = [
   "assets/helpers.js",
   "assets/station-colors.js",
   "assets/train-schedule.js",
+  "assets/station-card.js",
   "assets/own-readings.js",
   "assets/icon.svg",
   "apple-touch-icon.png",
@@ -28,6 +29,8 @@ const SHELL = [
   "data/tml-network.json",
   "data/tml-track.json",
   "data/config.json",
+  // Fetched at runtime, so the import graph below cannot find it.
+  "data/tml-stations-info.json",
 ]
 
 self.addEventListener("install", (event) => {

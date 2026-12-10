@@ -1,6 +1,6 @@
 // The offline shell must list every file the page loads.
 //   node tools/validate_sw.mjs
-import { existsSync, readFileSync } from "node:fs"
+import { existsSync, readFileSync, readdirSync } from "node:fs"
 import { dirname, posix, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 
@@ -10,7 +10,11 @@ const normalize = (p) => p.replace(/^\.\//u, "").replace(/^\//u, "")
 
 const sw = read("sw.js")
 const shell = new Set([...(sw.match(/const SHELL = \[([\s\S]*?)\]/u)?.[1] ?? "").matchAll(/["']([^"']+)["']/gu)].map((m) => normalize(m[1])))
-const required = new Set(["data/tml-network.json", "data/tml-track.json", "data/config.json"])
+const required = new Set()
+// Data files are fetched at runtime (fetchJson), so the import graph below
+// cannot find them: every file in data/ has to be listed by hand, and this is
+// what catches the next one that is added.
+for (const name of readdirSync(resolve(root, "data"))) required.add(`data/${name}`)
 for (const m of read("index.html").matchAll(/(?:src|href)=["']([^"']+)["']/gu)) {
   if (m[1].startsWith("#") || /^https?:/u.test(m[1])) continue
   required.add(normalize(m[1]))
@@ -46,6 +50,6 @@ for (const p of manifestPaths) {
   if (rel !== "" && !existsSync(resolve(root, rel))) { console.error(`✗ site.webmanifest path ${p} does not exist`); failed += 1 }
 }
 const cache = sw.match(/const CACHE = "([^"]+)"/u)?.[1]
-if (cache !== "mtr-traffic-shell-v4") { console.error(`✗ cache name ${cache}`); failed += 1 }
+if (cache !== "mtr-traffic-shell-v5") { console.error(`✗ cache name ${cache}`); failed += 1 }
 if (failed) process.exit(1)
 console.log(`✓ service worker shell covers ${required.size} loaded files`)

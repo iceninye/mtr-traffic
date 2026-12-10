@@ -29,7 +29,8 @@ jobs:
         with:
           python-version: "3.12"
       - name: Python tool compiles
-        run: python -m py_compile tools/build_data.py
+        run: |
+          for f in tools/*.py; do python -m py_compile "$f" || { echo "syntax error in $f"; exit 1; }; done
       - name: Parse every script
         run: |
           for f in assets/*.js lib/*.js sw.js; do node --input-type=module --check < "$f" || { echo "syntax error in $f"; exit 1; }; done
