@@ -647,12 +647,11 @@ svg.diagram {
 .sc-links a { color: var(--text); }
 
 /* A station row is a button now, so it takes a focus ring like one. The ring
-   is drawn on any focus, not only on :focus-visible: the row stays marked as
-   the station whose card is open, and a programmatic focus (the card handing
-   focus back on close) must not land on an invisible ring. */
+   is keyboard-only (:focus-visible): a tap or a click that opens or closes the
+   card must not leave a stray outline behind on a phone. The default outline
+   is suppressed so the ring is always the one drawn here. */
 .dg-row { cursor: pointer; }
 .dg-row:focus { outline: none; }
-.dg-row:focus .dg-row-bg,
 .dg-row:focus-visible .dg-row-bg { stroke: var(--text); stroke-width: 1.6; }
 
 /* ---------- visual polish ----------
