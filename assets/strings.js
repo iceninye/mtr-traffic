@@ -3,8 +3,6 @@ export const STRINGS = {
   tc: {
     title: "屯馬綫列車動態圖",
     sub: "Tuen Ma Line · 實時推算",
-    pause: "暫停",
-    resume: "繼續",
     toTum: "往屯門",
     toWks: "往烏溪沙",
     terminus: "總站",
@@ -20,7 +18,6 @@ export const STRINGS = {
     noticeMore: "詳情",
     stale: (a, r) => `資料延遲（${a < 60 ? `${a} 秒` : `${Math.floor(a / 60)} 分鐘`}前），列車按行車模型推算・${r} 秒後重試`,
     offline: "網絡離線，恢復後自動更新",
-    paused: "已暫停更新",
     due: "即將",
     delayNote: "港鐵報告有列車延誤，列車位置以黃色外框標示",
     notice: "服務提示",
@@ -38,6 +35,14 @@ export const STRINGS = {
     // served .md downloads in Safari and Chrome instead of rendering.
     noticeLabel: "NOTICE",
     noticeUrl: "https://github.com/iceninye/mtr-traffic/blob/main/NOTICE.md",
+    // ------------------------------------------------------------- weather
+    // The line under the clock (assets/weather.js): today's Observatory
+    // figures when its public feed carries today, else the hourly current
+    // report, else the date alone. Attribution: NOTICE.md section 8.
+    wxBadge: (psr) => `降雨 ${psr}`,
+    wxSrcFnd: "天氣資料：香港天文台公開數據（今日）",
+    wxSrcNow: "天氣資料：香港天文台公開數據（當前觀測）",
+    wxSrcOff: "暫時連唔到天文台，只顯示日期",
     disclaimer: "⚠免責聲明：列車位置為演算法推算之模擬數據，資料僅供參考，本站概不承擔任何責任。",
     gapTag: (sec) => `班距 +${sec}s`,
     // Day of week in Hong Kong; index = Date#getUTCDay of the HKT calendar day.
@@ -48,7 +53,6 @@ export const STRINGS = {
     headwayNote: "由港鐵公開到站資料實時計算：各站相鄰班次到站時間差的中位數",
     offService: "非服務時間",
     lastTrains: "尾班車時段",
-    shortLegend: "虛線圈＝短程車",
     colUp: "往屯門",
     colDown: "往烏溪沙",
     // ------------------------------------------------- picking one train
@@ -56,12 +60,13 @@ export const STRINGS = {
     // times. No train number is ever shown: MTR's running numbers are internal,
     // so a selection is identified by direction, destination and position.
     pickHint: "撳任何一架列車，兩欄即刻切換做佢嘅全綫到站時間",
-    pickTap: "撳列車＝佢嘅到站時間",
     pickTitle: "已選列車 · 全綫到站時間",
     pickExit: "返回全綫 ×",
     pickGone: "該列車已離開服務，返回全綫視圖",
     pickTo: (dest) => `往 ${dest}`,
     pickShort: (dest) => `終到 ${dest} · 短程車`,
+    // Drawn under a short trip's last valid arrival time in the picked view.
+    shortTag: "短程車",
     pickPast: (n, total) => `已過 ${n}/${total} 站`,
     noReturn: "不設下程",
     nextLegLabel: "下程",

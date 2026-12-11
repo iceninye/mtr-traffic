@@ -11,6 +11,7 @@ import { STRINGS } from "../assets/strings.js"
 import { sortByDue } from "../assets/helpers.js"
 import { CAPSULE_ALPHA, CAPSULE_RING, MIN_CAPSULE_CONTRAST, STATION_COLORS, THEME_BG, capsuleColor, contrastRatio, hexToRgb, paintedCapsule, rgbToHsl } from "../assets/station-colors.js"
 import { DWELL_SEC, TURN_MIN_SEC, buildSchedule, hhmm, passedCount } from "../assets/train-schedule.js"
+import { hkToday, pickObservedTemp, weatherLine } from "../assets/weather.js"
 
 const root = fileURLToPath(new URL("..", import.meta.url))
 const read = (p) => JSON.parse(readFileSync(join(root, p), "utf8"))
@@ -656,6 +657,78 @@ for (const dark of [false, true]) {
   check(sortByDue([]).length === 0 && sortByDue(undefined).length === 0, "an empty or missing board sorts to nothing")
   const unknown = sortByDue([{ ttnt: 3 }, { ttnt: 1, dueAt: base }])
   check(unknown[0].ttnt === 1, "a reading without a due clock sorts last")
+}
+
+/* --------------------------------- the station card's tiled head colours */
+
+// assets/app.css paints the card head as the published station colour under
+// darkening-only layers: 18 % black grout lines and a 5 % black sheen. Every
+// layer darkens, never lightens, so published white inks improve and light
+// tiles with black inks stay far above the floor. The name sets at 20 px/700,
+// WCAG large text: the floor is 3.0:1, checked on the bare tile, the sheen,
+// and the full grout+sheen stack for all 27 stations. Do not raise this to
+// 4.5 — MEF (white on #1e90ff, 3.24) and KSR (white on #cc5500, 4.31) are
+// published pairs that satisfy large text as they stand, and 4.5 would force
+// rewriting the source colours.
+const headBg = /\.scard-head\s*\{[\s\S]*?background:([\s\S]*?);\n\s*color/.exec(css)
+check(headBg, "the card head keeps a CSS-mosaic background")
+const groutMatch = [...(headBg?.[1] ?? "").matchAll(/rgb\(0 0 0 \/ (0\.\d+)\) 0 1px/gu)].map((m) => Number(m[1]))
+const sheenMatch = /(rgb\(0 0 0 \/ (0\.\d+)\) 0 7px)/u.exec(headBg?.[1] ?? "")
+check(groutMatch.length === 2 && groutMatch.every((a) => a === 0.18), `grout lines are black at 18 % (got ${groutMatch.join(",")})`)
+check(sheenMatch && Number(sheenMatch[2]) <= 0.05, `the sheen layer is at most 5 % black (got ${sheenMatch ? sheenMatch[2] : "missing"})`)
+{
+  const grout = groutMatch[0] ?? 0.18
+  const sheen = sheenMatch ? Number(sheenMatch[2]) : 0.05
+  const black = [0, 0, 0]
+  const mix = (top, under, t) => top.map((v, i) => v * t + under[i] * (1 - t))
+  let worst = { ratio: Infinity, code: "", where: "" }
+  for (const [code, color] of Object.entries(STATION_COLORS)) {
+    const base = hexToRgb(color.bg)
+    const surfaces = [
+      ["tile", base],
+      ["sheen", mix(black, base, sheen)],
+      ["grout", mix(black, base, grout)],
+      ["stack", mix(black, mix(black, base, sheen), grout)],
+    ]
+    for (const [where, surf] of surfaces) {
+      const ratio = contrastRatio(color.fg, surf)
+      if (ratio < worst.ratio) worst = { ratio, code, where }
+      check(ratio >= 3.0, `${code} head ink clears 3:1 on the ${where} (got ${ratio.toFixed(2)})`)
+    }
+  }
+  console.log(`  · card head mosaic: worst ink ${worst.code} on ${worst.where} = ${worst.ratio.toFixed(2)}:1 (floor 3.0, large text)`)
+}
+check(contrastRatio("#ffffff", STATION_COLORS.MEF.bg) > 3 && contrastRatio("#ffffff", STATION_COLORS.MEF.bg) < 4.5, "MEF is a published large-text pair (3.0..4.5), the reason the floor is 3.0")
+
+/* ------------------------------------------------------- the weather line */
+
+{
+  const s = STRINGS.tc
+  const now = Date.parse("2026-12-11T09:00:00+08:00")
+  check(hkToday(now).ymd === "20261211" && hkToday(now).label === "12月11日", "the HKT date key and label agree")
+  check(hkToday(Date.parse("2026-12-11T23:59:59+08:00") + 1000).ymd === "20261212", "the date rolls over at midnight HKT")
+
+  const todayEntry = { forecastDate: "20261211", week: "星期四", ForecastIcon: 62, forecastMaxtemp: { value: 22, unit: "C" }, forecastMintemp: { value: 17, unit: "C" }, PSR: "低" }
+  const tomorrowEntry = { forecastDate: "20261212", week: "星期五", ForecastIcon: 50, forecastMaxtemp: { value: 23, unit: "C" }, forecastMintemp: { value: 18, unit: "C" }, PSR: "中" }
+  const rhr = { updateTime: "2026-12-11T09:45:00+08:00", icon: [60], temperature: { unit: "度", data: [{ place: "大埔", value: 19.2 }, { place: "香港天文台", value: 21.4 }] } }
+
+  const a = weatherLine({ fnd: { weatherForecast: [tomorrowEntry, todayEntry] }, rhr, now, strings: s })
+  check(a.tier === "fnd" && a.text.includes("12月11日") && a.text.includes("17–22°") && a.text.includes("降雨 低"), `today's own forecast wins (got "${a.text}")`)
+
+  // The real behaviour after the evening issue: nine entries, none today.
+  const b = weatherLine({ fnd: { weatherForecast: [tomorrowEntry] }, rhr, now, strings: s })
+  check(b.tier === "rhr" && !b.text.includes("17–22") && b.text.includes("21°"), `tomorrow never impersonates today; the current report speaks (got "${b.text}")`)
+
+  const c = weatherLine({ fnd: null, rhr: { icon: [60], temperature: { data: [{ place: "觀塘", value: 20.6 }] } }, now, strings: s })
+  check(c.tier === "rhr" && c.text.includes("21°"), "without the Observatory station the report's first figure is used, rounded")
+  check(pickObservedTemp(rhr) === 21.4, "the Observatory's own reading is preferred over earlier districts")
+  check(pickObservedTemp(null) === null && pickObservedTemp({ temperature: { data: [] } }) === null, "a missing current report yields no invented temperature")
+
+  const d = weatherLine({ fnd: null, rhr: null, now, strings: s })
+  check(d.tier === "date" && d.text === "12月11日" && !/[°🌦☁]/u.test(d.text), "offline shows the date alone, never a guessed figure")
+
+  const e = weatherLine({ fnd: { weatherForecast: [{ forecastDate: "20261211", ForecastIcon: 62 }] }, rhr: null, now, strings: s })
+  check(e.tier === "date", "a half-filled forecast entry is not shown as a temperature")
 }
 
 if (failed) process.exit(1)

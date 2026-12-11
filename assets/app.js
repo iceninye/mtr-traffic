@@ -21,11 +21,14 @@ import { escapeHtml, prefersDarkMode, readPref, sortByDue, writePref } from "./h
 import { ownReadings } from "./own-readings.js"
 import { STATION_COLORS, capsuleColor } from "./station-colors.js"
 import { createStationCard } from "./station-card.js"
+import { createWeather } from "./weather.js"
 import { buildSchedule, passedCount, hhmm } from "./train-schedule.js"
 
 // Chinese only.
 const LANG = "tc"
-const PAUSE_KEY = "mtr-traffic-paused"
+// The pause control is gone in v0.5.0: the header always shows the freshest
+// boards. This only clears the flag older versions left in storage.
+const LEGACY_PAUSE_KEY = "mtr-traffic-paused"
 // Hop-time calibration learned from the feed, kept so a reload starts warm.
 // v2 uses the open kinematic prior and strict fresh ttnt >= 1 filtering.
 const LEARN_KEY = "mtr-traffic-learned-v2"
@@ -89,13 +92,12 @@ const els = {
   stationCard: document.getElementById("station-card"),
   alert: document.getElementById("alert"),
   svg: document.getElementById("diagram"),
-  pauseBtn: document.getElementById("pause-btn"),
+  wx: document.getElementById("wx"),
   colLegend: document.getElementById("col-legend"),
   foot: document.getElementById("foot"),
 }
 
 const state = {
-  paused: readPref(PAUSE_KEY) === "1",
   runs: [],
   data: null,
   loadedAtMs: 0,
@@ -123,6 +125,9 @@ let order = []
 let stationY = new Map()
 let trainNodes = new Map()
 let card = null
+let weather = null
+// Station code -> [up, down] 短程車 tag nodes, rebuilt with the diagram.
+let shortTags = new Map()
 // data/tml-stations-info.json, fetched the first time a station is tapped.
 let stationsInfo = null
 let stationsInfoPromise = null
@@ -143,6 +148,7 @@ async function boot() {
   model = createModel(netJson, track)
   try {
     localStorage.removeItem(LEGACY_LEARN_KEY)
+    localStorage.removeItem(LEGACY_PAUSE_KEY)
     model.importLearned(JSON.parse(readPref(LEARN_KEY) ?? "null"))
   } catch {
     // A corrupt saved calibration is simply ignored; it relearns in minutes.
@@ -164,6 +170,11 @@ async function boot() {
     interchange: INTERCHANGE,
     escapeHtml,
   })
+  if (els.wx) {
+    weather = createWeather(t)
+    weather.attach(els.wx)
+    weather.start()
+  }
   wireControls()
   render()
 
@@ -242,11 +253,9 @@ function scheduleRefresh(delay) {
 }
 
 function refresh(first) {
-  if (state.paused) return Promise.resolve()
   if (inFlight) return inFlight
   inFlight = runRefresh(first).finally(() => {
     inFlight = null
-    if (state.paused) return
     if (state.status === "ok") {
       failStreak = 0
       scheduleRefresh(REFRESH_EVERY_MS)
@@ -348,8 +357,6 @@ function placeTrains(snapshot, now) {
 /* ----------------------------------------------------------------- status */
 
 function setStatus(kind) {
-  // A refresh already in flight when Pause was pressed must not repaint "live".
-  if (state.paused && kind !== "paused") return
   state.status = kind
   els.pulse.dataset.state = kind === "ok" ? "live" : kind === "stale" ? "loading" : kind === "notice" ? "error" : kind
 }
@@ -363,11 +370,11 @@ function applyStrings() {
   const s = t()
   els.title.textContent = s.title
   els.sub.textContent = s.sub
-  els.pauseBtn.textContent = state.paused ? s.resume : s.pause
-  els.pauseBtn.setAttribute("aria-pressed", String(state.paused))
+  // The legend keeps only the two column headers. The dotted-ring and
+  // tap-the-train texts are gone: a picked train now carries its own 短程車
+  // tag, and the pick hint lives in each chip's aria-label.
   els.colLegend.innerHTML =
-    `<span class="lg-tracks"><i class="tri up" aria-hidden="true"></i><i class="tri down" aria-hidden="true"></i>` +
-    `<em>${s.shortLegend}</em><em class="lg-pick" title="${escapeHtml(s.pickHint)}">${s.pickTap}</em></span>` +
+    `<span class="lg-tracks"><i class="tri up" aria-hidden="true"></i><i class="tri down" aria-hidden="true"></i></span>` +
     `<span class="lg-col up" title="${s.toTum}">${s.colUp}</span><span class="lg-col down" title="${s.toWks}">${s.colDown}</span>`
   els.foot.innerHTML =
     `<p>${s.source}</p>` +
@@ -413,9 +420,7 @@ function paintClock() {
   const offline = typeof navigator !== "undefined" && navigator.onLine === false
   // Turn "updated Ns ago" into the stale warning as soon as it is, not at the next refresh.
   if (state.status === "ok" && age * 1000 > STALE_AFTER_MS) setStatus("stale")
-  els.statusText.textContent = state.paused
-    ? s.paused
-    : state.status === "loading"
+  els.statusText.textContent = state.status === "loading"
       ? s.loading
       : state.status === "notice"
         ? s.mtrPaused(retryIn)
@@ -426,6 +431,10 @@ function paintClock() {
             : s.updated(age)
   els.statusCounts.textContent = counts.join(" · ")
   paintPeriod(now, s)
+  // Today's date plus the Observatory's public weather (assets/weather.js).
+  // Cheap string work on the clock's 250 ms beat; the fetch runs on its own
+  // 20-minute timer inside the module and never touches this loop.
+  weather?.paint(now)
 }
 
 // The header line: "星期X · 繁忙/非繁忙 · 班距約 N 分". The headway is measured
@@ -511,6 +520,7 @@ function buildDiagram() {
   els.svg.setAttribute("viewBox", `0 0 ${width} ${height}`)
   els.svg.setAttribute("height", String(height))
   els.svg.replaceChildren()
+  shortTags = new Map()
 
   const firstY = stationY.get(order[0])
   const dnColX = width - 4 - COL_W
@@ -590,7 +600,13 @@ function buildDiagram() {
     group.append(
       make("text", { x: upColX + COL_W / 2, y: y + 1, class: "dg-ttnt" }),
       make("text", { x: dnColX + COL_W / 2, y: y + 1, class: "dg-ttnt" }),
+      // 短程車 sits under the last arrival of a train that stops here. At 10 px
+      // centred on y + 15 the tag ends near y + 20, inside this row's 44 px
+      // band; the next row's background starts at y + 40, so nothing collides.
+      make("text", { x: upColX + COL_W / 2, y: y + 15, class: "dg-short-tag" }),
+      make("text", { x: dnColX + COL_W / 2, y: y + 15, class: "dg-short-tag" }),
     )
+    shortTags.set(code, [...group.querySelectorAll(".dg-short-tag")])
     rows.append(group)
   }
 
@@ -733,7 +749,10 @@ function renderPickBar(run, sched, now) {
     `<span class="pk-src" data-src="${sched.return ? sched.returnSource : "none"}" title="${escapeHtml(s.tildeNote)}">${escapeHtml(src)}</span>`,
     `<button type="button" class="btn pk-exit">${escapeHtml(s.pickExit)}</button>`,
   ]
-  const html = parts.join("")
+  // Middot separators between the text segments only: selecting the bar and
+  // copying gives "方向 · 去處 · 位置" instead of the words running together.
+  const sep = '<span class="pk-sep" aria-hidden="true">·</span>'
+  const html = `${parts.slice(0, 5).join(sep)}${parts[5]}`
   if (els.pickBar.dataset.html !== html) {
     els.pickBar.dataset.html = html
     els.pickBar.innerHTML = html
@@ -769,6 +788,18 @@ function render() {
   if (state.pickId && !run) clearPick(true)
   const sched = run ? buildSchedule(run, schedContext(now)) : null
   const [upRows, dnRows] = run ? pickRows(run, sched) : [null, null]
+  // A picked train that stops short gets 短程車 under its last real arrival.
+  // The default view never needs the tag: a short trip is not listed on its
+  // own board at its terminus, so elsewhere these nodes simply stay empty.
+  let shortCode = ""
+  if (run && sched && isShortTrip(run)) {
+    for (let i = sched.leg.length - 1; i >= 0; i -= 1) {
+      if (Number.isFinite(sched.leg[i]?.at)) {
+        shortCode = sched.leg[i].code
+        break
+      }
+    }
+  }
   renderPickBar(run ?? null, sched, now)
   // The diagram carries the selection state so one attribute dims everything
   // that is not the chosen train, and tints the return leg by its confidence.
@@ -781,6 +812,7 @@ function render() {
   for (const group of els.svg.querySelectorAll(".dg-row")) {
     const code = group.dataset.code
     const [upNode, dnNode] = group.querySelectorAll(".dg-ttnt")
+    const [tagUp, tagDn] = shortTags.get(code) ?? []
     const board = boards.get(code)
     // A board message is advisory: only real disruption wording becomes a
     // service alert, so a "normal service" reassurance is not shown as one.
@@ -798,7 +830,18 @@ function render() {
         const tone = row.at <= now ? "past" : row.tilde ? "next" : row.kind === "model" ? "far" : "soon"
         paintCell(node, text, tone)
       }
+      if (tagUp && tagDn) {
+        const want = code === shortCode ? s.shortTag : ""
+        const own = run.dir === "UP" ? tagUp : tagDn
+        const other = run.dir === "UP" ? tagDn : tagUp
+        if (own.textContent !== want) own.textContent = want
+        if (other.textContent) other.textContent = ""
+      }
       continue
+    }
+    if (tagUp?.textContent || tagDn?.textContent) {
+      tagUp.textContent = ""
+      tagDn.textContent = ""
     }
     for (const [node, dir, terminus] of [[upNode, "UP", code === "TUM"], [dnNode, "DOWN", code === "WKS"]]) {
       if (terminus) {
@@ -964,23 +1007,13 @@ function paintLateTag(node, run) {
 
 function loop() {
   requestAnimationFrame(loop)
-  if (!state.paused) state.runs = tracker.frame(Date.now(), state.pickId)
+  state.runs = tracker.frame(Date.now(), state.pickId)
   syncTrains()
 }
 
 /* --------------------------------------------------------------- controls */
 
 function wireControls() {
-  els.pauseBtn.addEventListener("click", () => {
-    state.paused = !state.paused
-    writePref(PAUSE_KEY, state.paused ? "1" : "0")
-    els.pauseBtn.textContent = state.paused ? t().resume : t().pause
-    els.pauseBtn.setAttribute("aria-pressed", String(state.paused))
-    // With nothing read yet (opened paused, or MTR withholding data), "ok"
-    // would age from 0 and show decades-old data until the refresh lands.
-    setStatus(state.paused ? "paused" : state.data ? "ok" : "loading")
-    if (!state.paused) refresh(false)
-  })
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) return
     render()

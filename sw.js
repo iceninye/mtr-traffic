@@ -1,7 +1,9 @@
 // Offline shell for the diagram. Only same-origin GETs are cached; the MTR
-// feed is left alone so nothing stale is ever replayed while the network is up.
+// feed and the Observatory weather calls are cross-origin, so the fetch
+// handler below passes them straight through — nothing stale is ever replayed
+// while the network is up.
 
-const CACHE = "mtr-traffic-shell-v7"
+const CACHE = "mtr-traffic-shell-v8"
 const SHELL = [
   "./",
   "index.html",
@@ -14,6 +16,7 @@ const SHELL = [
   "assets/train-schedule.js",
   "assets/station-card.js",
   "assets/own-readings.js",
+  "assets/weather.js",
   "assets/icon.svg",
   "apple-touch-icon.png",
   "android-chrome-192x192.png",

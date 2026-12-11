@@ -4,7 +4,7 @@
 
 ## [0.5.0] - 2026-12-11
 
-27 站出口、無障礙出口對應與周邊地標搜尋（出口來自 OpenStreetMap，地標來自地政總署 Map API）。
+27 站出口、無障礙出口對應與周邊地標搜尋（出口來自 OpenStreetMap，地標來自地政總署 Map API）；另有頁首天文台天氣列、刪除暫停掣同圖例冗字、短程車揀車標籤、車站卡懸浮馬賽克頂欄同揀車列分隔符。
 
 ### 新增
 - **出口與周邊地標**（[data/tml-stations-info.json](data/tml-stations-info.json)、[tools/build_station_info.py](tools/build_station_info.py)、[tools/mvt.py](tools/mvt.py)）：27 站共 **176 個出口**（171 個有 OSM 座標、5 個只有港鐵代號而無座標），每個出口配對 250 m 內最近嘅地標（共 **1,252 筆**，冇配到嘅出口用 400 m 後備半徑）；**111 個出口**帶無障礙徽章。資料檔由 69.9 KB 增至 **179.4 KB（gzip 31.3 KB）**，維持原生 UTF-8 與 `ensure_ascii=False`。
@@ -12,9 +12,17 @@
 - **港鐵公開檔案卡**：車站內部佈局圖與車站周邊地圖改為純前端視覺卡（站色accent＋示意圖示＋`PDF` 標記，無外部圖片請求、離線可用），點擊喺新分頁開啟官方 PDF。
 - **署名**（[NOTICE.md](NOTICE.md) 第 7 節、站卡底部）：地政總署「地圖資料由地政總署提供（Map from Lands Department）」與 OpenStreetMap ODbL 出口署名；並記錄本站唔渲染地圖、日後若渲染地圖必須補上 Lands Department 標誌。
 
+### UI 同功能精簡（第二輪）
+- **刪除暫停功能**（[assets/app.js](assets/app.js)、[assets/app.css](assets/app.css)、[index.html](index.html)、[assets/strings.js](assets/strings.js)）：移除「暫停／繼續」掣、`state.paused` 與相關樣式同字串，輪詢永遠顯示最新公開班次；啟動時自動清理舊 `localStorage` 鍵 `mtr-traffic-paused`，冇死程式碼殘留。
+- **圖例精簡**（[assets/app.js](assets/app.js)、[assets/app.css](assets/app.css)）：圖例列只保留上下行雙箭咀＋「往屯門／往烏溪沙」欄名，刪走 `虛線圈＝短程車`、`撳列車＝佢嘅到站時間` 兩句同多餘间距；列車嘅虛線外框（`data-short`）本身保留。
+- **短程車揀車標籤**（[assets/app.js](assets/app.js)、[assets/app.css](assets/app.css)、[assets/strings.js](assets/strings.js)）：只喺揀車模式，喺短程車終到站嘅自己方向欄最後有效到站鐘點下面標 `短程車`（`10px`，同欄 x 對齊）；喺 44px 站行帶內繪製（實測標籤底距帶底 2.4px、距下一站帶頂 65.5px），唔會撞下一站；返回全綫視圖即清除。
+- **頁首天文台天氣列**（[assets/weather.js](assets/weather.js) 新增、[index.html](index.html)、[sw.js](sw.js)、[NOTICE.md](NOTICE.md) 第 8 節）：鐘下面顯示今日日期＋公開天氣，三級降級（今日預測 `fnd`→當前觀測 `rhrread`→淨日期，唔會用明日預測冒充今日），氣溫按 `place === "香港天文台"` 匹配；獨立約 20 分鐘輪詢、`cache:"no-store"`、斷線跳過、`sessionStorage` 當日鏡像；跨網域請求由 Service Worker 原樣放行，只快取同 origin 檔案。
+- **車站卡懸浮與馬賽克頂欄**（[assets/app.css](assets/app.css)）：卡懸浮喺較高位置——手機端 `bottom: max(24px, calc(env(safe-area-inset-bottom) + 16px))`、桌機（≥640px）`bottom: 6vh`，四角圓角 `16px`、全邊框＋雙向陰影；頂欄保留公開站色／字色，疊三層只減亮度嘅純 CSS 漸變（馬賽克紋理）；[tools/validate_model.mjs](tools/validate_model.mjs) 逐站斷言 27 站墨色對比 ≥ **3.0:1**（WCAG 大文字，MEF 3.24／KSR 4.31 屬公開大文字配對，唔為湊 4.5 改站色）。
+- **揀車列分隔符**（[assets/app.js](assets/app.js)、[assets/app.css](assets/app.css)）：`#pick-bar` 各段以 `·`（`.pk-sep`）相連，取代無分隔直拼。
+
 ### 修正與同步
 - **出口歸屬**（[docs/DECISIONS.md](docs/DECISIONS.md) D12）：只准重鐵車站做錨點、MTR 公開代號修正、冇座標就唔估；跨站實測排除高鐵站出口、收回尖東 L4／N4。
-- **Service Worker 升至 `v7`**（[sw.js](sw.js)、[tools/validate_sw.mjs](tools/validate_sw.mjs)、[docs/APP.md](docs/APP.md)）；`BUILD.version` 升至 `0.5.0`。
+- **Service Worker 升至 `v8`**（[sw.js](sw.js)、[tools/validate_sw.mjs](tools/validate_sw.mjs)、[docs/APP.md](docs/APP.md)）：本輪 SHELL 加入 `assets/weather.js`（前輪 v7 已同步站卡資料檔）；`BUILD.version` 屬本次發佈嘅 `0.5.0`。
 - **驗證器**（[tools/validate_data.mjs](tools/validate_data.mjs)）：`exits` 與地標 Schema、來源與署名、座標範圍、無 HTML entity、總量下限與 250 KB 體積上限。
 - **文件**（[docs/DATA.md](docs/DATA.md)）：`exits` 契約由預留改為已落實，並記錄 Raster Map Label API（只作備用底圖文字層參考，不作文字提取）。
 

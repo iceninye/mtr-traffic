@@ -67,10 +67,11 @@
 
 地政總署另有 Raster Map Label API：`https://mapapi.hkmapservice.gov.hk/gs/api/v1.0.0/xyz/label/hk/{lang}/{sr}/{z}/{x}/{y}.png`（**x 在前**、z 8–20、PNG）。本專案**唔會**由它提取文字（影像無可靠文字層），只保留作備用底圖文字層參考；文字標籤一律來自 Vector Map Label API。
 
-## 5. 瀏覽器本地儲存（`localStorage`）
+## 5. 瀏覽器本地儲存（`localStorage`／`sessionStorage`）
 
-- `mtr-traffic-paused`：記錄用戶是否暫停更新（`"1"` / `"0"`）。
-- `mtr-traffic-learned-v2`：儲存由公開 API 學到嘅各方向站間行車時間修正（`{ "FROM>TO": { sum, n } }`，配合運動學先驗與 `ttnt ≥ 1` 過濾），供重新載入頁面時暖啟動；啟動時會自動清理舊 `mtr-traffic-learned-v1`。
+- `localStorage` `mtr-traffic-learned-v2`：儲存由公開 API 學到嘅各方向站間行車時間修正（`{ "FROM>TO": { sum, n } }`，配合運動學先驗與 `ttnt ≥ 1` 過濾），供重新載入頁面時暖啟動；啟動時會自動清理舊 `mtr-traffic-learned-v1` 同已經廢除嘅暫停開關 `mtr-traffic-paused`（v0.5.0 起冇暫停功能，只残留自動刪除）。
+- `sessionStorage` `mtr-traffic-weather-v1`：天文台天氣列嘅當日畫面後備（`{ fnd, rhr, stamp }`），只供斷線時重繪，隨分頁關閉消失，唔算資料集。
+- **天氣資料屬運行時擷取**：由 `assets/weather.js` 即時讀天文台開放數據 API（`data.weather.gov.hk`），**唔入 `data/` 目錄、唔打包、唔再分發**；署名與條款見 [`NOTICE.md`](../NOTICE.md) 第 8 節。
 
 ## 6. 車站顏色（`assets/station-colors.js`，唔喺 `data/`）
 
