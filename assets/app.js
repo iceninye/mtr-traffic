@@ -684,6 +684,7 @@ function schedContext(now) {
     measured: state.measured,
     newestAt: state.loadedAtMs || now,
     now,
+    runs: state.runs,
   }
 }
 

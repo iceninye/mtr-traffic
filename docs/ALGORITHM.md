@@ -62,3 +62,9 @@
 - `time` 與 `curr_time + ttnt × 60` 相差少於 90 秒（或 `source` 為 `+`）先當 `time` 為準確鐘點。
 - 屯馬綫從未送 `timetype`，所以全部讀數當「到站」；`train-schedule.js` 內 `timeType === "D"` 嘅停站補償喺屯馬綫唔會觸發。
 - `source === "+"`（準確班次時間）唔喺文件入面，係公開回傳實測值；目前實測全部為 `"-"`。
+
+## v0.4.1 實戰演算法微調
+
+- **班距 `ttnt = 0` 截斷消除**（`lib/tml-model.js` `measuredHeadways()`）：當同站同方向有 `>= 3` 班且首班為 `ttnt === 0` 時，直接只取剩餘 `ttnt >= 1` 班次（至少 2 班）計跨度，消除首班整分鐘截斷偏低，同時保留短途車喺核心段嘅交替班次。
+- **終站折返 FIFO 排隊分配**（`assets/train-schedule.js` `returnLeg()`）：依同向車抵站時間 `arriveTerm` 升序（同時間以 `run.id` 穩定排序）1 對 1 分配對向月台公開／班距外推 slot，並先剔除對向月台已就位 `wait` 列車佔用嘅 slot；短途車維持不設下程。
+- **同軌最小安全間距與滑行寬限**（`lib/tml-motion.js` `frame()`）：主線同方向列車保持 `SAFE_SPACING_KM = 0.25` km 最小安全間距（跳過已到站及總站雙月台 `wait` 列車），僅以平滑減速與 `prevRenderedKm` 防倒車保護夾緊位置（被擋喺站外時狀態維持 `run`）；`COAST_MS` 由 `25s` 升至 `45s` 以跨過單輪個別站漏讀。
