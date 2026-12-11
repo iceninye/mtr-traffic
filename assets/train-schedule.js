@@ -100,7 +100,10 @@ function median(values) {
   return sorted.length ? sorted[sorted.length >> 1] : null
 }
 
-// The first departure on the opposite platform after the train has turned round.
+// The first departure on the opposite platform after the train has turned round,
+// allocated 1-to-1 in FIFO arrival order at the terminus so earlier-arrived
+// and earlier-approaching trains (plus trains already waiting on the opposite
+// platform) claim earlier slots and two trains never collide on one departure.
 //
 // tier 1 (board):   a published board time at that platform at or after the
 //                   earliest possible release; the feed says when it leaves.
@@ -108,9 +111,8 @@ function median(values) {
 //                   departures, stepped forward from its last one.
 // tier 3 (model):   no usable train on that platform (last service has gone, or
 //                   the board is withheld) — the buffer alone, or nothing.
-function returnLeg(term, arriveTerm, ctx, now) {
+function returnLeg(run, term, arriveTerm, ctx, now) {
   const opp = sideOf(ctx.model, term, term === "WKS" ? "TUM" : "WKS")
-  const want = arriveTerm + TURN_MIN_SEC * 1000
   // Only a reading from the current pass can anchor a departure: a board older
   // than its own horizon no longer says anything about what leaves next.
   const horizon = Math.max(ctx.newestAt ?? 0, now - 20_000) + SCHED_HORIZON_MS
@@ -119,24 +121,93 @@ function returnLeg(term, arriveTerm, ctx, now) {
     return sideOf(ctx.model, term, o.dest) === opp
   })
 
-  const ahead = rows.map((o) => ctx.model.boardDueMs(o)).filter((ms) => ms >= want && ms <= horizon).sort((a, b) => a - b)
-  if (ahead.length) return { leave: ahead[0], returnSource: "board", turnSec: (ahead[0] - arriveTerm) / 1000 }
+  // Deduplicate opposite-platform departures within 5 s.
+  const rawDeps = rows.map((o) => ctx.model.boardDueMs(o)).filter(Number.isFinite).sort((a, b) => a - b)
+  const deps = []
+  for (const ms of rawDeps) {
+    if (!deps.length || ms - deps[deps.length - 1] >= 5_000) deps.push(ms)
+  }
 
-  const deps = rows.map((o) => ctx.model.boardDueMs(o)).filter(Number.isFinite).sort((a, b) => a - b)
-  const gaps = deps.slice(1).map((v, i) => (v - deps[i]) / 1000)
-  let step = median(gaps)
-  if (!step || step < CADENCE_MIN_SEC || step > CADENCE_MAX_SEC) step = ctx.measured?.[opp] ?? null
-  if (step && step >= CADENCE_MIN_SEC && step <= CADENCE_MAX_SEC && deps.length) {
-    const last = deps[deps.length - 1]
-    const hops = Math.max(0, Math.ceil((want - last) / 1000 / step))
-    if (hops <= CADENCE_STALE) {
-      const leave = Math.max(want, last + hops * step * 1000)
-      return { leave, returnSource: "cadence", turnSec: (leave - arriveTerm) / 1000 }
+  // Opposite-platform trains already in "wait" at this terminus already occupy
+  // their own departure slots; incoming trains must not steal them.
+  const usedSlots = new Set()
+  for (const r of ctx.runs ?? []) {
+    if (r.pos?.phase === "wait" && r.pos.from === term && r.dir === opp) {
+      const depMs = now + (r.pos.secsToNext ?? 0) * 1000
+      let bestIdx = -1
+      let bestDiff = 45_000
+      deps.forEach((ms, i) => {
+        if (usedSlots.has(i)) return
+        const diff = Math.abs(ms - depMs)
+        if (diff <= bestDiff) {
+          bestDiff = diff
+          bestIdx = i
+        }
+      })
+      if (bestIdx >= 0) usedSlots.add(bestIdx)
     }
   }
 
-  if (step && step >= CADENCE_MIN_SEC && step <= CADENCE_MAX_SEC) {
-    return { leave: want, returnSource: "model", turnSec: TURN_MIN_SEC }
+  // Build FIFO arrival queue for this terminus: all arrived trains at term
+  // (excluding trains already in "wait" there) and all trains heading to term.
+  const queue = []
+  const seenIds = new Set()
+  const addCandidate = (r, arrMs) => {
+    if (!Number.isFinite(arrMs) || seenIds.has(r.id)) return
+    seenIds.add(r.id)
+    queue.push({ id: r.id, arr: arrMs })
+  }
+  addCandidate(run, arriveTerm)
+  for (const r of ctx.runs ?? []) {
+    if (r.id === run.id || r.dest !== term) continue
+    if (r.pos?.phase === "wait" && r.pos.from === term) continue
+    if (r.pos?.phase === "arrived" && r.pos.from === term) {
+      addCandidate(r, Number.isFinite(r.arrivedAt) ? r.arrivedAt : now)
+      continue
+    }
+    const leg = outwardLeg(r, ctx)
+    const last = leg[leg.length - 1]
+    if (last && Number.isFinite(last.at)) addCandidate(r, last.at)
+  }
+  queue.sort((a, b) => (a.arr - b.arr) || (String(a.id) < String(b.id) ? -1 : String(a.id) > String(b.id) ? 1 : 0))
+
+  const gaps = deps.slice(1).map((v, i) => (v - deps[i]) / 1000)
+  let step = median(gaps)
+  if (!step || step < CADENCE_MIN_SEC || step > CADENCE_MAX_SEC) step = ctx.measured?.[opp] ?? null
+  const validStep = step && step >= CADENCE_MIN_SEC && step <= CADENCE_MAX_SEC ? step : null
+
+  let lastAssigned = -Infinity
+  for (const q of queue) {
+    const want = q.arr + TURN_MIN_SEC * 1000
+    let leave = null
+    let returnSource = "none"
+
+    const boardIdx = deps.findIndex((ms, i) => !usedSlots.has(i) && ms >= want && ms <= horizon && ms > lastAssigned + 30_000)
+    if (boardIdx >= 0) {
+      usedSlots.add(boardIdx)
+      leave = deps[boardIdx]
+      returnSource = "board"
+    } else if (validStep && deps.length) {
+      const anchor = Math.max(lastAssigned > 0 ? lastAssigned : -Infinity, deps[deps.length - 1])
+      const minNeeded = Math.max(want, lastAssigned > 0 ? lastAssigned + validStep * 1000 : want)
+      const hops = Math.max(1, Math.ceil((minNeeded - anchor) / 1000 / validStep))
+      if (hops <= CADENCE_STALE || lastAssigned > 0) {
+        leave = Math.max(minNeeded, anchor + hops * validStep * 1000)
+        returnSource = "cadence"
+      }
+    } else if (validStep) {
+      leave = Math.max(want, lastAssigned > 0 ? lastAssigned + validStep * 1000 : want)
+      returnSource = "model"
+    }
+
+    if (leave != null) lastAssigned = leave
+    if (q.id === run.id) {
+      return {
+        leave,
+        returnSource,
+        turnSec: leave != null ? (leave - q.arr) / 1000 : null,
+      }
+    }
   }
   return { leave: null, returnSource: "none", turnSec: null }
 }
@@ -151,7 +222,7 @@ function reversePath(ctx, term) {
  * Build one train's full-line arrival times.
  *
  * @param run tracker run ({ id, dir, dest, t0, pos, train, passes })
- * @param ctx { model, network, routes, observations, measured, newestAt, now }
+ * @param ctx { model, network, routes, observations, measured, newestAt, now, runs }
  * @returns { leg, return, term, shortTrip, returnSource, turnSec, arriveTerm, leave }
  */
 export function buildSchedule(run, ctx) {
@@ -176,7 +247,7 @@ export function buildSchedule(run, ctx) {
   // does next, so there is no return leg to estimate at all.
   if (out.shortTrip || arriveTerm == null) return out
 
-  const turn = returnLeg(term, arriveTerm, ctx, now)
+  const turn = returnLeg(run, term, arriveTerm, ctx, now)
   out.leave = turn.leave
   out.turnSec = turn.turnSec
   out.returnSource = turn.returnSource

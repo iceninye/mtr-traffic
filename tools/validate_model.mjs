@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 import { join } from "node:path"
 import { createModel, directionOf, kinematicRunSec, measuredHeadways, SHORT_TERMINAL_HOLD_SEC, TERMINAL_HOLD_SEC } from "../lib/tml-model.js"
-import { createEdgeTracker, createTracker, follow, TERMINAL_MIN_HOLD_SEC } from "../lib/tml-motion.js"
+import { createEdgeTracker, createTracker, follow, SAFE_SPACING_KM, TERMINAL_MIN_HOLD_SEC } from "../lib/tml-motion.js"
 import { estimateTrains, setChainToleranceMs, setHopModel } from "../lib/mtr-estimate.js"
 import { createNetwork } from "../lib/mtr-network.js"
 import { STRINGS } from "../assets/strings.js"
@@ -118,6 +118,36 @@ check(peakHw.DOWN / 60 >= 2.65 && peakHw.DOWN / 60 <= 4.0, `peak trimmed-mean he
 check(Math.round((241 / 60) * 10) / 10 <= 4.0, "241s displays 4.0 min and counts as busy")
 check(Math.round((244 / 60) * 10) / 10 > 4.0, "244s displays 4.1 min and counts as off-peak")
 
+// Peak 2.7-min (162s) headway with whole-minute rounding and leading ttnt=0
+// must stay >= 2.7 min (never dip to 2.6 min from ttnt=0 truncation).
+for (let phaseTick = 0; phaseTick < 162; phaseTick += 9) {
+  const simReadings = []
+  for (let s = 1; s < 26; s += 1) {
+    const sta = model.order[s]
+    const phase = (phaseTick + s * 37) % 162
+    for (let k = 0; k < 4; k += 1) {
+      const rem = phase + k * 162
+      const ttnt = Math.max(0, Math.round(rem / 60))
+      simReadings.push({ station: sta, dir: "UP", dueAt: ttnt * 60_000, ttnt })
+    }
+  }
+  const simHw = measuredHeadways(simReadings).UP
+  const dispMin = Math.round((simHw / 60) * 10) / 10
+  check(dispMin >= 2.7 && dispMin <= 3.0, `peak 162s with ttnt=0 truncation stays >= 2.7 min (got ${dispMin})`)
+}
+
+// Alternating full-line (WKS) + short-turn (HUH) trains every 3 min in core
+// section must measure ~3 min, not 6 min.
+const altReadings = []
+for (let s = 1; s <= 10; s += 1) {
+  const sta = model.order[s]
+  ;[0, 3, 6, 9].forEach((m, idx) => {
+    altReadings.push({ station: sta, dir: "UP", dest: idx % 2 === 0 ? "WKS" : "HUH", dueAt: m * 60_000, ttnt: m })
+  })
+}
+const altHw = measuredHeadways(altReadings).UP
+check(altHw >= 175 && altHw <= 190, `alternating full+short trains measure ~180s (got ${altHw})`)
+
 // The animation clock does not depend on the frame rate.
 const at = (hz) => {
   let x = 0
@@ -146,6 +176,51 @@ for (let s = 100; s < 400; s += 20) {
   check(shown[0].km >= last - 1e-9, "tracked run went backwards")
   last = shown[0].km
 }
+
+// Motion safety: same-direction minimum spacing, zero backward movement,
+// non-dwell status when held outside a station, and single-poll missed-read coasting.
+const safeTrk = createTracker(model)
+const cumSafe = model.cumArrival(model.order)
+const safeT0 = 8_000_000
+const leadObsAt = safeT0 + cumSafe[9] * 1000 - 30_000
+// Lead train held at station 9 (ttnt=0); trailing train 60s behind (> AGREE_SEC=55s)
+// catches up toward station 9 and must stay >= SAFE_SPACING_KM behind.
+const leadObs = [
+  { station: model.order[9], dueAt: leadObsAt, observedAt: leadObsAt, ttnt: 0, timeType: "A", source: "" },
+  { station: model.order[10], dueAt: safeT0 + cumSafe[10] * 1000, observedAt: leadObsAt, ttnt: 3, timeType: "A", source: "" },
+]
+const tailT0 = safeT0 + 60_000
+const tailObs = [
+  { station: model.order[9], dueAt: tailT0 + cumSafe[9] * 1000, observedAt: leadObsAt, ttnt: 1, timeType: "A", source: "" },
+  { station: model.order[10], dueAt: tailT0 + cumSafe[10] * 1000, observedAt: leadObsAt, ttnt: 4, timeType: "A", source: "" },
+]
+safeTrk.update({
+  fallback: [
+    { path: model.order, dest: "WKS", plat: "2", obs: leadObs },
+    { path: model.order, dest: "WKS", plat: "2", obs: tailObs },
+  ],
+  headwayOf: () => 180,
+  boards: [{ station: model.order[9], observedAt: leadObsAt, trains: [{ dest: "WKS", ttnt: 0 }] }],
+}, leadObsAt)
+let prevTailKm = -Infinity
+let minGapKm = Infinity
+for (let dt = 0; dt <= 40; dt += 1) {
+  const ms = leadObsAt + dt * 1000
+  // Single missed poll at +30s (beyond old 25s COAST_MS, within new 45s COAST_MS).
+  if (dt === 30) safeTrk.update({ fallback: [], headwayOf: () => 180 }, ms)
+  const vis = safeTrk.frame(ms).filter((r) => r.dir === "DOWN").sort((a, b) => b.km - a.km)
+  check(vis.length === 2, `both trains survive single missed poll at +${dt}s (got ${vis.length})`)
+  if (vis.length === 2) {
+    const gap = vis[0].km - vis[1].km
+    minGapKm = Math.min(minGapKm, gap)
+    check(vis[1].km >= prevTailKm - 1e-9, `trailing train never moves backwards at +${dt}s`)
+    if (gap <= SAFE_SPACING_KM + 1e-6 && vis[1].km < model.km(model.order[9]) - 0.05) {
+      check(vis[1].pos.phase !== "dwell", `held train outside station is not marked dwell at +${dt}s`)
+    }
+    prevTailKm = vis[1].km
+  }
+}
+check(minGapKm >= SAFE_SPACING_KM - 1e-6, `minimum same-track spacing >= ${SAFE_SPACING_KM} km (got ${minGapKm.toFixed(3)})`)
 
 // A saved calibration must come back unchanged at steady state (n ~ 67).
 const steadyRun = createModel(net, track).runSec("SIH", "TIS") + 40
@@ -453,6 +528,28 @@ const ranked = buildSchedule(mixed, schedCtx({ now: nowMid }))
 check(ranked.leg[3].kind === "seen", "a pass this page drew beats the board")
 check(ranked.leg[4].kind === "board", "a published board reading beats the model")
 check(ranked.leg[26].kind === "model", "a station beyond the boards is still model-projected")
+
+// Terminus FIFO queue: 3 consecutive trains heading to WKS (plus a wait train
+// already occupying the first departure slot) receive strictly distinct,
+// monotonically ordered departure slots; identical arriveTerm ties break by id.
+const fifoNow = arriveWks + 60_000
+const slot0 = arriveWks + 120_000
+const slot1 = arriveWks + 180_000
+const slot2 = arriveWks + 240_000
+const slot3 = arriveWks + 300_000
+const fifoObs = [slot0, slot1, slot2, slot3].map((at) => boardObs("WKS", "TUM", at))
+const waitAtWks = { id: "w0", dir: "UP", dest: "TUM", t0: fifoNow, pos: { phase: "wait", from: "WKS", secsToNext: Math.round((slot0 - fifoNow) / 1000) }, train: { path: [...model.order].reverse(), obs: [] }, passes: new Map() }
+const runA = { ...fullRun(T0), id: "r1" }
+const runB = { ...fullRun(T0 + 30_000), id: "r2" }
+const runC = { ...fullRun(T0 + 30_000), id: "r3" } // identical arriveTerm as r2 -> tie-break by id
+const fifoCtx = schedCtx({ now: fifoNow, newestAt: fifoNow, observations: fifoObs, runs: [waitAtWks, runC, runB, runA] })
+const schedA = buildSchedule(runA, fifoCtx)
+const schedB = buildSchedule(runB, fifoCtx)
+const schedC = buildSchedule(runC, fifoCtx)
+check(schedA.leave === slot1, `FIFO train 1 skips wait slot0 and takes slot1 (got ${schedA.leave})`)
+check(schedB.leave === slot2, `FIFO train 2 takes slot2 after r1 (got ${schedB.leave})`)
+check(schedC.leave === slot3, `FIFO train 3 (tie-break r3 > r2) takes slot3 (got ${schedC.leave})`)
+check(new Set([slot0, schedA.leave, schedB.leave, schedC.leave]).size === 4, "zero turnaround slot collisions across 3 trains + wait train")
 check(hhmm(0) === "08:00", "times are shown in Hong Kong time")
 check(hhmm(Number.NaN) === "—", "an unknown time is a dash, never NaN")
 check(STRINGS.tc.tilde("09:12") === "~09:12", "return-leg times carry the estimate mark")

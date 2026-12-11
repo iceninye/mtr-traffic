@@ -2,6 +2,20 @@
 
 所有重要改動都會記錄喺此檔。
 
+## [0.4.1] - 2026-12-11
+
+修正實戰班距偏低（`2.6 分`）、終站折返下程撞班與列車同軌貼近／單輪漏讀閃隱問題（零港鐵內部數據）。
+
+### 演算法與顯示修正
+- **消除 `ttnt = 0` 班距偏低誤差**（[lib/tml-model.js](lib/tml-model.js)）：[`measuredHeadways()`](lib/tml-model.js) 喺同方向看板有 `>= 3` 班且首班為 `ttnt === 0` 時，改為直接只用剩餘 `ttnt >= 1`（至少 2 班）計跨度，徹底消除首班截斷偏置並移除 `+15s` 硬補償；保留短途車喺核心段梅花間竹班次，並維持 `<= 4.0 分` 繁忙判定與一位小數顯示一致。
+- **終站折返 FIFO 排隊分配**（[assets/train-schedule.js](assets/train-schedule.js)、[assets/app.js](assets/app.js)）：`buildSchedule()` 經 `schedContext` 取得實時全線列車，計算 `TUM`/`WKS` 折返下程時，先排除對向月台已就位 `wait` 列車佔用嘅公開 slot，再將同一終站所有已到站停留及更早抵站嘅同向車按 `arriveTerm` 升序（同時間以 `run.id` 穩定排序）1 對 1 分配對向公開與外推班次，杜絕前後車撞同一個 `~HH:MM` slot；短途車維持不設下程。
+- **同軌安全間距與單輪漏讀滑行寬限**（[lib/tml-motion.js](lib/tml-motion.js)）：`frame()` 輸出層新增同方向最小安全距 `SAFE_SPACING_KM = 0.25`（跳過已到站及總站 `wait` 雙月台列車），僅透過平滑限速／夾緊輸出並以 `prevRenderedKm` 保證零倒車；被擋喺站外時狀態維持 `run` 而唔誤標為停靠中。同時將 `COAST_MS` 由 `25s` 升至 `45s`，令單次輪詢個別站漏讀或延遲唔會閃隱消失。
+
+### 快取、測試與文件
+- **Service Worker 升至 `v6`**（[sw.js](sw.js)、[tools/validate_sw.mjs](tools/validate_sw.mjs)）：快取名由 `mtr-traffic-shell-v5` 升為 `mtr-traffic-shell-v6`。
+- **專項回歸驗證**（[tools/validate_model.mjs](tools/validate_model.mjs)）：新增 2.7 分（162s）整分鐘截斷與 `ttnt = 0` 班距斷言、全程＋短途交替 3 分班距斷言、3 車終站 FIFO 排隊（含 `wait` 佔位與 `run.id` tie-break）斷言，以及同軌安全距 `>= 0.25 km`、零倒車、非停靠狀態與單輪漏讀不消失斷言。
+- **文件同步**（[docs/ALGORITHM.md](docs/ALGORITHM.md)、[docs/APP.md](docs/APP.md)）：補充 `measuredHeadways` `ttnt >= 1` 跨度計算、終站 FIFO 折返分配與同軌安全距／`45s` 滑行寬限說明，全文件維持相對路徑。
+
 ## [0.4.0] - 2026-12-10
 
 右欄精簡為最近 2 班、對照港鐵公開 `Next_Train_DataDictionary_v1.7` 收緊解析器、加上撳站彈出嘅車站資訊卡。
