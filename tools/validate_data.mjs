@@ -51,13 +51,21 @@ check(config.feedProxy === "" || /^https:\/\//.test(config.feedProxy), "feedProx
 // data/tml-stations-info.json: the station card's static data, built by
 // tools/build_station_info.py from the data.gov.hk barrier-free snapshot.
 const info = read("data/tml-stations-info.json")
-check(info.meta?.version === 1, "station info must declare version 1")
+check(info.meta?.version === 2, "station info must declare version 2")
 check(info.meta?.line === "TML", "station info is for the Tuen Ma Line")
-check(/^\d{4}-\d{2}-\d{2}$/.test(info.meta?.snapshot ?? ""), "station info needs a snapshot date")
-check(typeof info.meta?.attribution === "object" && info.meta.attribution !== null, "station info keeps the attribution slot for v0.5.0")
+for (const key of ["snapshot", "osmSnapshot", "landsdSnapshot", "builtAt"]) {
+  check(/^\d{4}-\d{2}-\d{2}$/.test(info.meta?.[key] ?? ""), `station info meta.${key} must be a date`)
+}
+// The notices are the ones the sources ask for, word for word.
+check(info.meta?.attribution?.landsd?.notice === "Map from Lands Department", "the Lands Department notice must read exactly \"Map from Lands Department\"")
+check(/^https:\/\//.test(info.meta?.attribution?.landsd?.terms ?? ""), "the Lands Department terms link is missing")
+check(typeof info.meta?.attribution?.osm?.notice === "string" && info.meta.attribution.osm.notice.length > 0, "the OpenStreetMap notice is missing")
+check(info.meta?.attribution?.osm?.license === "ODbL 1.0", "the OpenStreetMap licence must be ODbL 1.0")
 const infoCodes = Object.keys(info.stations ?? {})
 check(infoCodes.length === 27 && codes.every((code) => infoCodes.includes(code)), "station info must cover exactly the 27 network stations")
 const groups = new Set(["AJ", "MJ", "HJ", "VJ"])
+const badges = new Set(["level", "ramp", "lift", "wheelchair-platform", "wheelchair-aid", "vertical-platform"])
+const landmarkCategories = new Set(["building", "site", "street", "transport"])
 const pdfPath = /^https:\/\/www\.mtr\.com\.hk\/archive\/(ch|en)\/services\/(layouts|maps)\/[a-z]{3}\.pdf$/
 for (const code of infoCodes) {
   const station = info.stations[code]
@@ -85,9 +93,51 @@ for (const code of infoCodes) {
     check(!seen.has(item.k), `station info ${code} repeats facility ${item.k}`)
     seen.add(item.k)
   }
-  // Reserved for v0.5.0 (OSM exits); the shape must already be an array.
-  check(Array.isArray(station.exits), `station info ${code} must keep an exits array for v0.5.0`)
+  check(typeof station.paidAreaLift === "boolean", `station info ${code} needs paidAreaLift`)
+
+  // Exits: OSM nodes carry coordinates, the letters MTR lists without an OSM
+  // node carry none, and no coordinates are ever invented for them.
+  const exits = station.exits ?? []
+  check(Array.isArray(exits) && exits.length >= 1, `station info ${code} must list at least one exit`)
+  const exitIds = new Set()
+  for (const exit of exits) {
+    check(/^[A-Z]\d{0,2}$/.test(exit.id ?? ""), `station info ${code} exit id ${exit.id} is not an exit letter`)
+    check(!exitIds.has(exit.id), `station info ${code} repeats exit ${exit.id}`)
+    exitIds.add(exit.id)
+    check(typeof exit.name === "string" && exit.name.length > 0, `station info ${code} exit ${exit.id} needs a name`)
+    check(exit.nameEn === null || typeof exit.nameEn === "string", `station info ${code} exit ${exit.id} nameEn must be a string or null`)
+    check(exit.src === "osm" || exit.src === "mtr-bf", `station info ${code} exit ${exit.id} has an unknown source ${exit.src}`)
+    if (exit.src === "osm") {
+      check(Number.isFinite(exit.lat) && Number.isFinite(exit.lng), `station info ${code} exit ${exit.id} needs coordinates`)
+      check(exit.lat > 22.1 && exit.lat < 22.6 && exit.lng > 113.8 && exit.lng < 114.5, `station info ${code} exit ${exit.id} is outside Hong Kong`)
+      check(/^node\/\d+$/.test(exit.osmId ?? ""), `station info ${code} exit ${exit.id} needs its OSM node id`)
+    } else {
+      check(exit.lat === null && exit.lng === null && exit.osmId === null, `station info ${code} exit ${exit.id} has no OSM node, so it must carry no coordinates`)
+    }
+    check(Array.isArray(exit.accessible) && exit.accessible.every((badge) => badges.has(badge)), `station info ${code} exit ${exit.id} has an unknown accessibility badge`)
+    check(exit.landmarks === undefined || Array.isArray(exit.landmarks), `station info ${code} exit ${exit.id} landmarks must be an array`)
+    for (const landmark of exit.landmarks ?? []) {
+      check(typeof landmark.n === "string" && landmark.n.length > 0, `station info ${code} exit ${exit.id} has a landmark without a name`)
+      check(landmarkCategories.has(landmark.c), `station info ${code} exit ${exit.id} landmark ${landmark.n} has an unknown category ${landmark.c}`)
+      check(Number.isInteger(landmark.m) && landmark.m > 0 && landmark.m <= 400, `station info ${code} exit ${exit.id} landmark ${landmark.n} distance ${landmark.m} is out of range`)
+      check(landmark.en === undefined || typeof landmark.en === "string", `station info ${code} exit ${exit.id} landmark ${landmark.n} en must be a string`)
+      check(!/&#|&[a-z]+;/i.test(`${landmark.n} ${landmark.en ?? ""}`), `station info ${code} exit ${exit.id} landmark ${landmark.n} still carries an HTML entity`)
+      check(!/^[A-Z0-9]{1,4}$/.test(landmark.n), `station info ${code} exit ${exit.id} landmark ${landmark.n} looks like a facility code, not a name`)
+    }
+    check(!/&#|&[a-z]+;/i.test(`${exit.name} ${exit.nameEn ?? ""}`), `station info ${code} exit ${exit.id} still carries an HTML entity`)
+  }
 }
+
+// Totals: a silent half-fetch must not pass.
+const allExits = infoCodes.flatMap((code) => info.stations[code].exits ?? [])
+const withCoords = allExits.filter((exit) => exit.src === "osm").length
+const allLandmarks = allExits.flatMap((exit) => exit.landmarks ?? [])
+check(allExits.length >= 150, `only ${allExits.length} exits in total, expected at least 150`)
+check(withCoords >= 150, `only ${withCoords} exits carry coordinates, expected at least 150`)
+check(allLandmarks.length >= 800, `only ${allLandmarks.length} landmarks in total, expected at least 800`)
+check(allExits.every((exit) => (exit.landmarks ?? []).length <= 15), "an exit lists more than 15 landmarks")
+const bytes = readFileSync(join(root, "data/tml-stations-info.json")).length
+check(bytes <= 250_000, `data/tml-stations-info.json is ${bytes} bytes, over the 250 KB ceiling`)
 
 check(
   readdirSync(join(root, "data")).sort().join() === "config.json,tml-network.json,tml-stations-info.json,tml-track.json",
@@ -95,4 +145,4 @@ check(
 )
 
 if (failed) process.exit(1)
-console.log(`✓ data ok: ${codes.length} stations, ${total.toFixed(2)} km, station info ${infoCodes.length} stations / ${infoCodes.reduce((n, code) => n + info.stations[code].facilities.length, 0)} facilities (snapshot ${info.meta.snapshot})`)
+console.log(`✓ data ok: ${codes.length} stations, ${total.toFixed(2)} km, station info ${infoCodes.length} stations / ${infoCodes.reduce((n, code) => n + info.stations[code].facilities.length, 0)} facilities / ${allExits.length} exits (${withCoords} with coordinates) / ${allLandmarks.length} landmarks (${bytes} bytes, snapshot ${info.meta.snapshot})`)
