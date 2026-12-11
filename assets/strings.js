@@ -3,8 +3,6 @@ export const STRINGS = {
   tc: {
     title: "屯馬綫列車動態圖",
     sub: "Tuen Ma Line · 實時推算",
-    pause: "暫停",
-    resume: "繼續",
     toTum: "往屯門",
     toWks: "往烏溪沙",
     terminus: "總站",
@@ -20,7 +18,6 @@ export const STRINGS = {
     noticeMore: "詳情",
     stale: (a, r) => `資料延遲（${a < 60 ? `${a} 秒` : `${Math.floor(a / 60)} 分鐘`}前），列車按行車模型推算・${r} 秒後重試`,
     offline: "網絡離線，恢復後自動更新",
-    paused: "已暫停更新",
     due: "即將",
     delayNote: "港鐵報告有列車延誤，列車位置以黃色外框標示",
     notice: "服務提示",
@@ -38,6 +35,14 @@ export const STRINGS = {
     // served .md downloads in Safari and Chrome instead of rendering.
     noticeLabel: "NOTICE",
     noticeUrl: "https://github.com/iceninye/mtr-traffic/blob/main/NOTICE.md",
+    // ------------------------------------------------------------- weather
+    // The line under the clock (assets/weather.js): today's Observatory
+    // figures when its public feed carries today, else the hourly current
+    // report, else the date alone. Attribution: NOTICE.md section 8.
+    wxBadge: (psr) => `降雨 ${psr}`,
+    wxSrcFnd: "天氣資料：香港天文台公開數據（今日）",
+    wxSrcNow: "天氣資料：香港天文台公開數據（當前觀測）",
+    wxSrcOff: "暫時連唔到天文台，只顯示日期",
     disclaimer: "⚠免責聲明：列車位置為演算法推算之模擬數據，資料僅供參考，本站概不承擔任何責任。",
     gapTag: (sec) => `班距 +${sec}s`,
     // Day of week in Hong Kong; index = Date#getUTCDay of the HKT calendar day.
@@ -48,7 +53,6 @@ export const STRINGS = {
     headwayNote: "由港鐵公開到站資料實時計算：各站相鄰班次到站時間差的中位數",
     offService: "非服務時間",
     lastTrains: "尾班車時段",
-    shortLegend: "虛線圈＝短程車",
     colUp: "往屯門",
     colDown: "往烏溪沙",
     // ------------------------------------------------- picking one train
@@ -56,12 +60,13 @@ export const STRINGS = {
     // times. No train number is ever shown: MTR's running numbers are internal,
     // so a selection is identified by direction, destination and position.
     pickHint: "撳任何一架列車，兩欄即刻切換做佢嘅全綫到站時間",
-    pickTap: "撳列車＝佢嘅到站時間",
     pickTitle: "已選列車 · 全綫到站時間",
     pickExit: "返回全綫 ×",
     pickGone: "該列車已離開服務，返回全綫視圖",
     pickTo: (dest) => `往 ${dest}`,
     pickShort: (dest) => `終到 ${dest} · 短程車`,
+    // Drawn under a short trip's last valid arrival time in the picked view.
+    shortTag: "短程車",
     pickPast: (n, total) => `已過 ${n}/${total} 站`,
     noReturn: "不設下程",
     nextLegLabel: "下程",
@@ -93,13 +98,43 @@ export const STRINGS = {
     cardFacilities: "無障礙設施",
     cardFacilitiesNone: "暫無設施資料",
     cardSnapshot: (date) => `公開資料快照：${date}（data.gov.hk）`,
-    cardLinksTitle: "港鐵公開檔案",
-    cardLayoutZh: "車站內部佈局圖（中文 PDF）",
-    cardMapZh: "車站周邊地圖（中文 PDF）",
-    cardLayoutEn: "Station layout (PDF, English)",
-    cardMapEn: "Surroundings map (PDF, English)",
+    // ---------------------------------------------------------- exits
+    // Exit letters, coordinates and names are OpenStreetMap; the letters MTR
+    // lists without an OSM node are shown without coordinates. The badges are
+    // only what MTR's own barrier-free data names for that exit, so an exit
+    // with no badge says nothing either way.
+    cardExitsTitle: "出口與周邊地標",
+    cardExitsNone: "暫無出口資料",
+    cardExitsFilterLabel: "搜尋出口或地標",
+    cardExitsFilterPlaceholder: "搜尋大廈、屋苑、地標…",
+    cardExitsFilterNone: "沒有相符的出口或地標",
+    cardExitLandmarksNone: "附近沒有已配對的地標",
+    cardExitNoCoord: "港鐵公開資料列出此出口，暫無座標",
+    cardExitNote: "僅標示港鐵公開資料有列明出口編號之無障礙設施",
+    cardDist: (m) => `約 ${m}m`,
+    cardBadge: {
+      lift: "升降機",
+      ramp: "斜道",
+      "wheelchair-platform": "輪椅升降台",
+      "vertical-platform": "垂直升降台",
+      "wheelchair-aid": "輪椅輔助車",
+      level: "同一層",
+    },
+    cardPaidLift: "付費區內設有升降機",
+    // -------------------------------------------------------- documents
+    // Cards, not bare links: no image is fetched and no MTR file is
+    // redistributed, the card only points at MTR's own PDF.
+    cardDocsTitle: "港鐵公開檔案",
+    cardPdfLayout: "車站內部佈局圖",
+    cardPdfMap: "車站周邊地圖",
+    cardPdfBadge: "PDF",
+    cardPdfLayoutEn: "Station layout (English)",
+    cardPdfMapEn: "Surroundings map (English)",
     cardServices: "港鐵服務及設施",
     cardDataGov: "設施資料來源（data.gov.hk）",
+    // ---------------------------------------------------------- sources
+    cardSourceLandsd: "地圖資料由地政總署提供",
+    cardSourceOsm: "出口資料來自 OpenStreetMap",
     // Footer line for the barrier-free snapshot (NOTICE.md section 6).
     footFacilities: "車站設施來自 data.gov.hk",
     footFacilitiesUrl: "https://data.gov.hk/tc-data/dataset/b1c7f064-21e1-4229-984d-f59a9bfeedf5",

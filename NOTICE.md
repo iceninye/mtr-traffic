@@ -67,6 +67,33 @@ MIT 授權全文見上游 repo 的 `LICENSE`。使用或再分發時請保留本
 
 使用或再分發此檔案時，須清楚標示資料來源，並鳴謝香港特別行政區政府、相關機構（港鐵）及 DATA.GOV.HK；瀏覽器端嘅署名由頁尾「車站設施來自 data.gov.hk」連結承擔。
 
-## 7. 周邊地圖標籤（v0.5.0 預留）
+## 7. 出口資料與周邊地圖標籤（`data/tml-stations-info.json`）
 
-本節於 v0.5.0 生效：屆時車站卡會加入由**地政總署 Lands Department** Vector Map Label API 抽出嘅周邊建築／地標標籤，以及由 **OpenStreetMap** 提供嘅出口資料。依地政總署 Map API 條款，顯示時須於地圖版面標示 Lands Department 標誌及版權聲明「Map from Lands Department」；OSM 部分沿用第 2 節嘅 ODbL 署名。
+`data/tml-stations-info.json` 嘅 `stations[code].exits[]` 由兩個公開來源組成：
+
+### 7.1 出口節點與座標 — OpenStreetMap（ODbL）
+
+- **來源**：OpenStreetMap，經 Overpass API（`https://overpass-api.de/api/interpreter`）讀取 `railway=subway_entrance` 及相關出入口節點。
+- **授權**：Open Database License (ODbL) 1.0 — <https://www.openstreetmap.org/copyright>；**© OpenStreetMap contributors**。
+- 站卡顯示「出口資料來自 OpenStreetMap（© OpenStreetMap contributors）」。
+- 抓取日期記錄喺資料檔 `meta.osmSnapshot`。
+
+### 7.2 周邊建築／地標標籤 — 地政總署 Lands Department
+
+- **來源**：地政總署 Map API — Vector Map Label API（`https://mapapi.hkmapservice.gov.hk/gs/api/v1.0.0/vt/label/hk/{lang}/WGS84/tile/{z}/{y}/{x}.pbf`），只讀取文字標籤；文件見 <https://portal.csdi.gov.hk/csdi-webpage/apidoc/VectorMapLabelAPI>。
+- **條款**：資料一線通／空間數據共享平台（CSDI Portal）使用條款 <https://portal.csdi.gov.hk/csdi-webpage/doc/TNC>（2026-12-11 核對）。條款要求：須清楚標示香港特別行政區政府及 CSDI Portal 為資料來源，並鳴謝政府及相關機構對資料及其一切副本嘅知識產權；Map API 另要求喺**地圖版面**標示 Lands Department 標誌及版權聲明 **「Map from Lands Department」**。
+- **本專案嘅做法**：本站**唔會繪製地圖**，只將標籤文字抽出並喺站卡逐項列出，因此冇「地圖版面」可以放標誌；站卡底部顯示「地圖資料由地政總署提供（Map from Lands Department）」。**如果日後改為渲染地圖，必須同時加上 Lands Department 標誌**，唔可以只靠文字署名。
+- **版權歸屬**：地政總署標籤資料嘅版權屬香港特別行政區政府／地政總署，**唔屬於本專案嘅 MIT 授權**；本專案只係按上述條款再分發其文字標籤。
+- 抓取日期記錄喺資料檔 `meta.landsdSnapshot`；舊域 `mapapi.geodata.gov.hk` 已公告 2027-03-15 退役，建置腳本使用現行域名。
+
+### 7.3 出口 ↔ 無障礙設施對應
+
+- 對應資料來自第 6 節嘅 data.gov.hk 無障礙 CSV（快照 2023-06-24）；只標示港鐵公開資料有列明出口編號嘅設施，冇標示唔代表該出口冇無障礙設施。
+
+## 8. 天氣資料（頁首天氣列，`assets/weather.js`）
+
+- **來源**：香港天文台（HKO）開放數據 API — `https://data.weather.gov.hk/weatherAPI/opendata/weather.php`，只使用 `dataType=fnd`（今日預測）與 `dataType=rhrread`（当前观测）兩組公開資料，`lang=tc`。端點回應 CORS `*`，由瀏覽器即時抓取（約每 20 分鐘一次，獨立於列車班次輪詢）。
+- **即時擷取，唔再分發**：本專案唔會打包或儲存任何天文台數據（`sessionStorage` 只作當日畫面後備，極短时）；頁面只顯示今天日期、天氣符號、氣溫同降雨機會 categories，**唔轉載天文台警告、訊息或任何全文內容**。
+- **條款**：按《香港天文台網站資料的使用條件（非商業用途）》（<https://www.hko.gov.hk/tc/appweb/applink.htm>，2026-12-11 核對）使用，該資料嘅知識產權由香港特別行政區政府擁有；本站據條款註明資料屬天文台網站（weather.gov.hk／hko.gov.hk 及其子域）嘅公開資料。
+- **聲明**：本站載有摘自天文台網站嘅資料或連接，**不構成天文台與本站有任何形式的合作或聯繫**，亦不代表天文台同意、認可、推薦或批准本站任何內容；因使用或不能使用該等資料而引致的任何損失，天文台概不承擔責任（同上使用條件第 5 節免責聲明）。
+- 瀏覽器端嘅署名由頁首天氣列嘅提示文字「天氣資料：香港天文台公開數據」承擔。

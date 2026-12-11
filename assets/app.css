@@ -165,6 +165,13 @@ button {
   color: var(--muted);
 }
 
+/* Today + Observatory line under the clock (assets/weather.js). One line,
+   never wrapping into the brand. */
+.clock .wx {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
 /* ---------- status line ---------- */
 
 .status {
@@ -187,21 +194,13 @@ button {
 
 .pulse[data-state="loading"] { background: var(--warn); animation: blink 1s steps(2) infinite; }
 .pulse[data-state="error"] { background: var(--bad); }
-.pulse[data-state="paused"] { background: var(--muted); }
 
 @keyframes blink { 50% { opacity: 0.25; } }
 
 .status .sep { opacity: 0.4; }
 
-/* ---------- controls ---------- */
-
-.controls {
-  display: flex;
-  gap: 6px;
-  margin-top: 8px;
-  flex-wrap: wrap;
-}
-
+/* The one button shell left in the app: the pick bar's exit and the card's
+   close both wear it. */
 .btn {
   min-height: 36px;
   padding: 5px 11px;
@@ -212,14 +211,6 @@ button {
   color: var(--muted);
   white-space: nowrap;
 }
-
-.btn[aria-pressed="true"] {
-  color: var(--text);
-  border-color: color-mix(in srgb, var(--tml) 60%, var(--edge));
-  background: color-mix(in srgb, var(--tml) 18%, var(--panel-2));
-}
-
-.controls .spacer { flex: 1; }
 
 /* Period badge: day of week, busy or not, headway (measured live from the feed). */
 .period {
@@ -269,6 +260,7 @@ button {
 .pick .pk-src[data-src="model"] { color: var(--warn-ink); }
 .pick .pk-src[data-src="none"] { color: var(--muted); }
 .pick .pk-gone { color: var(--warn-ink); }
+.pick .pk-sep { opacity: 0.55; }
 .pick .pk-exit { padding: 2px 8px; font-size: 12px; margin-left: auto; }
 
 /* Track and column headings for the diagram, kept in the sticky header so
@@ -310,14 +302,6 @@ button {
 }
 .lg-tracks .tri.up::after { top: 4px; border-bottom: 5px solid #fff; }
 .lg-tracks .tri.down::after { top: 5px; border-top: 5px solid #fff; }
-.lg-tracks em {
-  font-style: normal;
-  font-size: 10.5px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  margin-left: 6px;
-}
 
 .lg-col {
   width: 70px;
@@ -450,6 +434,16 @@ svg.diagram {
 .diagram[data-src="board"] .dg-ttnt[data-tone="next"] { fill: var(--good-ink); }
 .diagram[data-pick="1"] .dg-col { opacity: 0.16; }
 
+/* 短程車 under a picked train's last arrival: 10 px on y + 15, inside the
+   44 px row band, never on the next row. Muted, non-interactive. */
+.dg-short-tag {
+  font-size: 10px;
+  fill: var(--muted);
+  text-anchor: middle;
+  dominant-baseline: middle;
+  pointer-events: none;
+}
+
 .dg-row-bg { fill: transparent; }
 
 .dg-train { outline: none; cursor: pointer; }
@@ -496,11 +490,12 @@ svg.diagram {
 
 
 /* ---------- station card ----------
-   A panel over the diagram: the header is the station's published colour with
-   the published ink on it, and the body is neutral so nothing has to be read
-   off a colour block. The 1px border in --text is what carries the outline
-   (20 of the 27 station colours are under 3:1 against the light page and 5
-   against the dark one, so the fill alone cannot draw the boundary). */
+   A floating panel over the diagram: the header is the station's published
+   colour, tiled, with the published ink on it, and the body is neutral so
+   nothing has to be read off a colour block. The 1px border all round is what
+   carries the outline (20 of the 27 station colours are under 3:1 against the
+   light page and 5 against the dark one, so the fill alone cannot draw the
+   boundary). */
 
 .scard {
   position: fixed;
@@ -508,19 +503,25 @@ svg.diagram {
      and would push the card a few pixels off the left edge on a phone. */
   left: 0;
   right: 0;
-  bottom: 0;
+  /* Held off the bottom edge: on a phone clear of the home indicator and the
+     swipes that cross it, and on a wide page a centred-feeling panel rather
+     than a sheet nailed to the last pixel. */
+  bottom: max(24px, calc(env(safe-area-inset-bottom, 0px) + 16px));
   margin: 0 auto;
-  width: min(100%, 640px);
-  max-height: 62vh;
+  width: min(calc(100% - 24px), 640px);
+  max-height: min(80vh, 760px);
   display: flex;
   flex-direction: column;
   background: var(--panel);
   color: var(--text);
   border: 1px solid var(--text);
-  border-bottom: none;
-  border-radius: 14px 14px 0 0;
-  box-shadow: 0 -10px 30px rgb(0 0 0 / 0.38);
+  border-radius: 16px;
+  box-shadow: 0 10px 30px rgb(0 0 0 / 0.38), 0 -4px 14px rgb(0 0 0 / 0.22);
   z-index: 20;
+}
+
+@media (min-width: 640px) {
+  .scard { bottom: 6vh; }
 }
 
 .scard[hidden] { display: none; }
@@ -529,11 +530,20 @@ svg.diagram {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 10px 12px;
-  background: var(--sc-bg, var(--panel-2));
+  padding: 13px 16px;
+  /* Platform-tile texture in pure CSS. Every layer over the published colour
+     darkens (black at 18 % grout lines, black at 5 % sheen) — nothing lightens,
+     so white inks on dark stations improve and no hue is pushed off the page.
+     tools/validate_model.mjs asserts every published ink still clears WCAG
+     AA large text (3.0:1) on the tile base and on both mosaic extremes. */
+  background:
+    repeating-linear-gradient(0deg, rgb(0 0 0 / 0.18) 0 1px, transparent 1px 14px),
+    repeating-linear-gradient(90deg, rgb(0 0 0 / 0.18) 0 1px, transparent 1px 14px),
+    repeating-linear-gradient(45deg, rgb(0 0 0 / 0.05) 0 7px, transparent 7px 14px),
+    var(--sc-bg, var(--panel-2));
   color: var(--sc-fg, var(--text));
   border-bottom: 1px solid var(--text);
-  border-radius: 13px 13px 0 0;
+  border-radius: 15px 15px 0 0;
 }
 
 .scard-names {
@@ -544,7 +554,8 @@ svg.diagram {
 }
 
 /* Large text: every published ink clears 3:1 on its own station colour at
-   this size, which is why the name is not set smaller. */
+   this size — and on the tiled version of it — which is why the name is not
+   set smaller. */
 .scard-names b { font-size: 20px; font-weight: 700; line-height: 1.25; }
 .scard-names span { font-size: 12.5px; opacity: 0.85; }
 
@@ -562,7 +573,7 @@ svg.diagram {
 }
 
 .scard-body {
-  padding: 12px 14px 16px;
+  padding: 14px 16px 20px;
   overflow-y: auto;
   -webkit-overflow-scrolling: touch;
 }
@@ -642,9 +653,127 @@ svg.diagram {
 
 .sc-note, .sc-none { margin: 8px 0 0; font-size: 11.5px; color: var(--muted); }
 
-.sc-links ul { margin: 0; padding-left: 18px; }
-.sc-links li { margin: 3px 0; font-size: 13px; }
-.sc-links a { color: var(--text); }
+/* ---------- exits and their surroundings ---------- */
+
+.sc-filter {
+  width: 100%;
+  margin: 0 0 8px;
+  padding: 6px 9px;
+  font: inherit;
+  font-size: 13px;
+  color: var(--text);
+  background: var(--panel-2);
+  border: 1px solid var(--edge);
+  border-radius: 9px;
+}
+
+.sc-filter:focus-visible { outline: 2px solid var(--text); outline-offset: 1px; }
+
+.sc-exit-list { margin: 0; padding: 0; list-style: none; }
+.sc-exit-item { border-top: 1px solid var(--edge); }
+.sc-exit-item:last-child { border-bottom: 1px solid var(--edge); }
+.sc-exit-item[hidden] { display: none; }
+
+.sc-exit-head {
+  width: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+  padding: 7px 0;
+  background: none;
+  border: 0;
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.sc-exit-head b { font-size: 14px; }
+.sc-exit-head::after { content: "＋"; margin-left: auto; color: var(--muted); font-size: 12px; }
+.sc-exit-head[aria-expanded="true"]::after { content: "－"; }
+.sc-exit-head:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; border-radius: 4px; }
+
+.sc-exit-name { color: var(--muted); font-size: 12px; }
+
+.sc-badges { display: inline-flex; flex-wrap: wrap; gap: 4px; }
+
+.sc-badge {
+  padding: 0 6px;
+  border: 1px solid var(--edge);
+  border-radius: 4px;
+  background: var(--panel-2);
+  font-size: 11.5px;
+  color: var(--text);
+  white-space: nowrap;
+}
+
+.sc-exit-panel { padding: 0 0 8px 14px; }
+.sc-exit-panel[hidden] { display: none; }
+
+.sc-landmarks { margin: 0; padding: 0; list-style: none; }
+.sc-landmarks li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 6px;
+  padding: 2px 0;
+  font-size: 12.5px;
+}
+.sc-landmarks i { font-style: normal; color: var(--muted); font-size: 11.5px; }
+.sc-landmarks em { margin-left: auto; font-style: normal; color: var(--muted); font-size: 11.5px; white-space: nowrap; }
+
+.sc-nolm, .sc-filter-none { margin: 0 0 6px; font-size: 12px; color: var(--muted); }
+.sc-filter-none[hidden] { display: none; }
+
+/* ---------- the two MTR documents ---------- */
+
+/* The station colour is the accent band only; the card's own border and text
+   carry the contrast, because 20 of the 27 station colours are under 3:1
+   against the light page and 5 against the dark one. */
+.sc-pdf-row { display: flex; flex-wrap: wrap; gap: 8px; }
+
+.sc-pdf {
+  flex: 1 1 150px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 10px;
+  border: 1px solid var(--edge);
+  border-left: 4px solid var(--sc-bg, var(--text));
+  border-radius: 9px;
+  background: var(--panel-2);
+  color: var(--text);
+  text-decoration: none;
+}
+
+.sc-pdf:hover { border-color: var(--text); }
+.sc-pdf:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+.sc-pdf-art { display: inline-flex; color: var(--text); }
+.sc-pdf-text { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.sc-pdf-text b { font-size: 13px; }
+.sc-pdf-text i {
+  align-self: flex-start;
+  padding: 0 5px;
+  border: 1px solid var(--edge);
+  border-radius: 4px;
+  font-style: normal;
+  font-size: 10.5px;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+
+.sc-docs-minor { margin: 8px 0 0; font-size: 12px; color: var(--muted); }
+.sc-docs-minor a { color: var(--text); }
+
+.sc-src {
+  margin: 12px 0 0;
+  padding-top: 8px;
+  border-top: 1px solid var(--edge);
+  font-size: 11.5px;
+  color: var(--muted);
+}
 
 /* A station row is a button now, so it takes a focus ring like one. The ring
    is keyboard-only (:focus-visible): a tap or a click that opens or closes the
