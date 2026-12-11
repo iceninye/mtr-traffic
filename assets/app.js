@@ -60,7 +60,7 @@ const GAP_SHOW_SEC = 60
 const PICK_GONE_MS = 8_000
 // Displayed headway (rounded to 1 decimal) at or under 4.0 min is busy.
 const BUSY_HEADWAY_MIN = 4.0
-const BUILD = { version: "0.4.0", commit: "dev" }
+const BUILD = { version: "0.5.0", commit: "dev" }
 
 const COLORS = { UP: "var(--up)", DOWN: "var(--down)" }
 
@@ -1015,7 +1015,15 @@ function wireControls() {
     clearPick(false)
   })
   els.stationCard.addEventListener("click", (event) => {
-    if (event.target.closest(".sc-close")) card?.close()
+    if (event.target.closest(".sc-close")) {
+      card?.close()
+      return
+    }
+    const head = event.target.closest(".sc-exit-head")
+    if (head) card?.toggleExit(head)
+  })
+  els.stationCard.addEventListener("input", (event) => {
+    if (event.target.classList.contains("sc-filter")) card?.applyFilter(event.target.value)
   })
   els.pickBar.addEventListener("click", (event) => {
     if (event.target.closest(".pk-exit")) clearPick(false)

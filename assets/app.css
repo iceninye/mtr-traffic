@@ -642,9 +642,127 @@ svg.diagram {
 
 .sc-note, .sc-none { margin: 8px 0 0; font-size: 11.5px; color: var(--muted); }
 
-.sc-links ul { margin: 0; padding-left: 18px; }
-.sc-links li { margin: 3px 0; font-size: 13px; }
-.sc-links a { color: var(--text); }
+/* ---------- exits and their surroundings ---------- */
+
+.sc-filter {
+  width: 100%;
+  margin: 0 0 8px;
+  padding: 6px 9px;
+  font: inherit;
+  font-size: 13px;
+  color: var(--text);
+  background: var(--panel-2);
+  border: 1px solid var(--edge);
+  border-radius: 9px;
+}
+
+.sc-filter:focus-visible { outline: 2px solid var(--text); outline-offset: 1px; }
+
+.sc-exit-list { margin: 0; padding: 0; list-style: none; }
+.sc-exit-item { border-top: 1px solid var(--edge); }
+.sc-exit-item:last-child { border-bottom: 1px solid var(--edge); }
+.sc-exit-item[hidden] { display: none; }
+
+.sc-exit-head {
+  width: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+  padding: 7px 0;
+  background: none;
+  border: 0;
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.sc-exit-head b { font-size: 14px; }
+.sc-exit-head::after { content: "＋"; margin-left: auto; color: var(--muted); font-size: 12px; }
+.sc-exit-head[aria-expanded="true"]::after { content: "－"; }
+.sc-exit-head:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; border-radius: 4px; }
+
+.sc-exit-name { color: var(--muted); font-size: 12px; }
+
+.sc-badges { display: inline-flex; flex-wrap: wrap; gap: 4px; }
+
+.sc-badge {
+  padding: 0 6px;
+  border: 1px solid var(--edge);
+  border-radius: 4px;
+  background: var(--panel-2);
+  font-size: 11.5px;
+  color: var(--text);
+  white-space: nowrap;
+}
+
+.sc-exit-panel { padding: 0 0 8px 14px; }
+.sc-exit-panel[hidden] { display: none; }
+
+.sc-landmarks { margin: 0; padding: 0; list-style: none; }
+.sc-landmarks li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 6px;
+  padding: 2px 0;
+  font-size: 12.5px;
+}
+.sc-landmarks i { font-style: normal; color: var(--muted); font-size: 11.5px; }
+.sc-landmarks em { margin-left: auto; font-style: normal; color: var(--muted); font-size: 11.5px; white-space: nowrap; }
+
+.sc-nolm, .sc-filter-none { margin: 0 0 6px; font-size: 12px; color: var(--muted); }
+.sc-filter-none[hidden] { display: none; }
+
+/* ---------- the two MTR documents ---------- */
+
+/* The station colour is the accent band only; the card's own border and text
+   carry the contrast, because 20 of the 27 station colours are under 3:1
+   against the light page and 5 against the dark one. */
+.sc-pdf-row { display: flex; flex-wrap: wrap; gap: 8px; }
+
+.sc-pdf {
+  flex: 1 1 150px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 10px;
+  border: 1px solid var(--edge);
+  border-left: 4px solid var(--sc-bg, var(--text));
+  border-radius: 9px;
+  background: var(--panel-2);
+  color: var(--text);
+  text-decoration: none;
+}
+
+.sc-pdf:hover { border-color: var(--text); }
+.sc-pdf:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+.sc-pdf-art { display: inline-flex; color: var(--text); }
+.sc-pdf-text { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.sc-pdf-text b { font-size: 13px; }
+.sc-pdf-text i {
+  align-self: flex-start;
+  padding: 0 5px;
+  border: 1px solid var(--edge);
+  border-radius: 4px;
+  font-style: normal;
+  font-size: 10.5px;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+
+.sc-docs-minor { margin: 8px 0 0; font-size: 12px; color: var(--muted); }
+.sc-docs-minor a { color: var(--text); }
+
+.sc-src {
+  margin: 12px 0 0;
+  padding-top: 8px;
+  border-top: 1px solid var(--edge);
+  font-size: 11.5px;
+  color: var(--muted);
+}
 
 /* A station row is a button now, so it takes a focus ring like one. The ring
    is keyboard-only (:focus-visible): a tap or a click that opens or closes the

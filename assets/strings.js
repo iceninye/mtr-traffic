@@ -93,13 +93,43 @@ export const STRINGS = {
     cardFacilities: "無障礙設施",
     cardFacilitiesNone: "暫無設施資料",
     cardSnapshot: (date) => `公開資料快照：${date}（data.gov.hk）`,
-    cardLinksTitle: "港鐵公開檔案",
-    cardLayoutZh: "車站內部佈局圖（中文 PDF）",
-    cardMapZh: "車站周邊地圖（中文 PDF）",
-    cardLayoutEn: "Station layout (PDF, English)",
-    cardMapEn: "Surroundings map (PDF, English)",
+    // ---------------------------------------------------------- exits
+    // Exit letters, coordinates and names are OpenStreetMap; the letters MTR
+    // lists without an OSM node are shown without coordinates. The badges are
+    // only what MTR's own barrier-free data names for that exit, so an exit
+    // with no badge says nothing either way.
+    cardExitsTitle: "出口與周邊地標",
+    cardExitsNone: "暫無出口資料",
+    cardExitsFilterLabel: "搜尋出口或地標",
+    cardExitsFilterPlaceholder: "搜尋大廈、屋苑、地標…",
+    cardExitsFilterNone: "沒有相符的出口或地標",
+    cardExitLandmarksNone: "附近沒有已配對的地標",
+    cardExitNoCoord: "港鐵公開資料列出此出口，暫無座標",
+    cardExitNote: "僅標示港鐵公開資料有列明出口編號之無障礙設施",
+    cardDist: (m) => `約 ${m}m`,
+    cardBadge: {
+      lift: "升降機",
+      ramp: "斜道",
+      "wheelchair-platform": "輪椅升降台",
+      "vertical-platform": "垂直升降台",
+      "wheelchair-aid": "輪椅輔助車",
+      level: "同一層",
+    },
+    cardPaidLift: "付費區內設有升降機",
+    // -------------------------------------------------------- documents
+    // Cards, not bare links: no image is fetched and no MTR file is
+    // redistributed, the card only points at MTR's own PDF.
+    cardDocsTitle: "港鐵公開檔案",
+    cardPdfLayout: "車站內部佈局圖",
+    cardPdfMap: "車站周邊地圖",
+    cardPdfBadge: "PDF",
+    cardPdfLayoutEn: "Station layout (English)",
+    cardPdfMapEn: "Surroundings map (English)",
     cardServices: "港鐵服務及設施",
     cardDataGov: "設施資料來源（data.gov.hk）",
+    // ---------------------------------------------------------- sources
+    cardSourceLandsd: "地圖資料由地政總署提供",
+    cardSourceOsm: "出口資料來自 OpenStreetMap",
     // Footer line for the barrier-free snapshot (NOTICE.md section 6).
     footFacilities: "車站設施來自 data.gov.hk",
     footFacilitiesUrl: "https://data.gov.hk/tc-data/dataset/b1c7f064-21e1-4229-984d-f59a9bfeedf5",

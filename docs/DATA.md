@@ -38,27 +38,34 @@
   - `facilities[]`：只收 `Value = Y` 嘅無障礙項目，每項 `k`（項目代碼，容許 `VIn1`／`HIn1` 形式）、`g`（分類 `AJ`／`MJ`／`HJ`／`VJ`）、`zh`（中文名，已還原 HTML entity）、`cat`（分類名）、`exitsZh`（港鐵原文出口說明，冇則為 `null`）。
   - `exits[]`：**v0.5.0 預留**，v0.4.0 固定為空陣列。
 
-### v0.5.0 介面契約（`exits`）
+### `exits` 介面契約（v0.5.0 已落實）
 
 `exits[]` 只准**新增**欄位，唔准改既有欄位語意；未知值用 `null` 或省略，唔好用空字串佔位。
 
 ```jsonc
 {
-  "id": "A2",                      // 該站出口代號（大寫字母 + 可選數字）
-  "name": "A2 出口",               // 顯示名（繁體中文）
+  "id": "A2",                      // 出口代號（大寫字母 + 可選數字）
+  "name": "A2 出口",               // 顯示名（繁體中文；OSM 有名就用 OSM 名）
   "nameEn": "Exit A2",             // 可缺
-  "lat": 22.3398,                  // 坐標只可來自 OSM entrance／exit node
-  "lng": 114.2018,                 // （data.gov.hk 同地政總署皆無出口坐標）
-  "src": "osm",                    // "osm" | "mtr-bf" | "layout-pdf"
+  "lat": 22.3398,                  // 座標只可來自 OSM 出口節點
+  "lng": 114.2018,                 // （data.gov.hk 同地政總署皆無出口座標）
+  "src": "osm",                    // "osm" | "mtr-bf"
   "osmId": "node/1234567890",      // src === "osm" 時必填
-  "accessible": ["lift", "ramp"],  // 由 facilities[].exitsZh 串聯
-  "landmarks": [{ "n": "鑽石山站", "c": "place", "m": 32 }]
+  "accessible": ["lift", "ramp"],  // 由 facilities[].exitsZh 串聯；只列港鐵資料有標示嘅
+  "landmarks": [{ "n": "啟鑽苑啟池閣", "c": "building", "m": 37, "en": "Kai Chuen Court Kai Chi House" }]
 }
 ```
 
-- `meta.version` 升為 `2` 時，前端只讀自己支援嘅版本，遇到更高版本要降級顯示已有欄位而唔可以崩潰。
-- `src` 為枚舉字串，新增來源要擴枚舉，唔可以複用既有值嘅語意。
-- `landmarks[].m` 為整數公尺；每站建議 12 筆以內（實測含經緯度約 24 KB／gzip 5.7 KB，去坐標約 14 KB／gzip 3 KB）。
+- `src: "mtr-bf"`：港鐵公開資料列出該出口代號，但 OSM 冇對應節點 → `lat`／`lng`／`osmId` 一律 `null`，**唔會估座標**（紅磡 B1、B2、C1、C2、C3 屬此類）。
+- `accessible` 值域：`level`、`ramp`、`lift`、`wheelchair-platform`、`vertical-platform`、`wheelchair-aid`。
+- `landmarks[].c` 值域：`building`、`site`、`street`、`transport`；`m` 為整數公尺（15–400）。
+- 站級欄位 `paidAreaLift`（布林）：付費區升降機（`AJ8`）冇出口代號，改為站級標示。
+- `meta.version` 為 `2`；前端遇到更高版本要降級顯示已有欄位而唔可以崩潰。
+- 歸屬規則同數量見 [`docs/DECISIONS.md`](DECISIONS.md) D12；地標來源、半徑與上限見 D13。
+
+### Raster Map Label API（只作記錄，不作文字提取）
+
+地政總署另有 Raster Map Label API：`https://mapapi.hkmapservice.gov.hk/gs/api/v1.0.0/xyz/label/hk/{lang}/{sr}/{z}/{x}/{y}.png`（**x 在前**、z 8–20、PNG）。本專案**唔會**由它提取文字（影像無可靠文字層），只保留作備用底圖文字層參考；文字標籤一律來自 Vector Map Label API。
 
 ## 5. 瀏覽器本地儲存（`localStorage`）
 

@@ -2,6 +2,22 @@
 
 所有重要改動都會記錄喺此檔。
 
+## [0.5.0] - 2026-12-11
+
+27 站出口、無障礙出口對應與周邊地標搜尋（出口來自 OpenStreetMap，地標來自地政總署 Map API）。
+
+### 新增
+- **出口與周邊地標**（[data/tml-stations-info.json](data/tml-stations-info.json)、[tools/build_station_info.py](tools/build_station_info.py)、[tools/mvt.py](tools/mvt.py)）：27 站共 **176 個出口**（171 個有 OSM 座標、5 個只有港鐵代號而無座標），每個出口配對 250 m 內最近嘅地標（共 **1,252 筆**，冇配到嘅出口用 400 m 後備半徑）；**111 個出口**帶無障礙徽章。資料檔由 69.9 KB 增至 **179.4 KB（gzip 31.3 KB）**，維持原生 UTF-8 與 `ensure_ascii=False`。
+- **站卡出口區塊**（[assets/station-card.js](assets/station-card.js)、[assets/strings.js](assets/strings.js)、[assets/app.css](assets/app.css)）：出口按自然序排列、可展開地標清單（附 `約 N m`）、無障礙徽章、頂部即打即篩搜尋框；無座標出口顯示「港鐵公開資料列出此出口，暫無座標」，無地標顯示提示而唔留白。
+- **港鐵公開檔案卡**：車站內部佈局圖與車站周邊地圖改為純前端視覺卡（站色accent＋示意圖示＋`PDF` 標記，無外部圖片請求、離線可用），點擊喺新分頁開啟官方 PDF。
+- **署名**（[NOTICE.md](NOTICE.md) 第 7 節、站卡底部）：地政總署「地圖資料由地政總署提供（Map from Lands Department）」與 OpenStreetMap ODbL 出口署名；並記錄本站唔渲染地圖、日後若渲染地圖必須補上 Lands Department 標誌。
+
+### 修正與同步
+- **出口歸屬**（[docs/DECISIONS.md](docs/DECISIONS.md) D12）：只准重鐵車站做錨點、MTR 公開代號修正、冇座標就唔估；跨站實測排除高鐵站出口、收回尖東 L4／N4。
+- **Service Worker 升至 `v7`**（[sw.js](sw.js)、[tools/validate_sw.mjs](tools/validate_sw.mjs)、[docs/APP.md](docs/APP.md)）；`BUILD.version` 升至 `0.5.0`。
+- **驗證器**（[tools/validate_data.mjs](tools/validate_data.mjs)）：`exits` 與地標 Schema、來源與署名、座標範圍、無 HTML entity、總量下限與 250 KB 體積上限。
+- **文件**（[docs/DATA.md](docs/DATA.md)）：`exits` 契約由預留改為已落實，並記錄 Raster Map Label API（只作備用底圖文字層參考，不作文字提取）。
+
 ## [0.4.1] - 2026-12-11
 
 修正實戰班距偏低（`2.6 分`）、終站折返下程撞班與列車同軌貼近／單輪漏讀閃隱問題（零港鐵內部數據）。
@@ -73,7 +89,7 @@
 - **M2 部署遺漏 NOTICE.md**（[.assetsignore](.assetsignore)）：將通配 `*.md` 改為明確列出 `README.md` / `CHANGELOG.md`，令 `NOTICE.md` 可靠地進入 Workers 靜態資產；保留 `.nojekyll`（GitHub Pages 嘅 `jekyll-optional-front-matter` 會 otherwise 忽略底線檔）。
 - **M3 Service Worker 驗證缺口**（[tools/validate_sw.mjs](tools/validate_sw.mjs)）：新增 `site.webmanifest` 與圖標路徑檢查，避免弱網時新舊檔混載印出 `undefined`。
 - **L1（方案 A）頁尾缺 OSM 署名**（[assets/app.js](assets/app.js)、[assets/strings.js](assets/strings.js)）：補回「站間距離來自 © OpenStreetMap 貢獻者 · ODbL 1.0」與授權／NOTICE 連結，並為頁尾連結加樣式。
-- **L4 docs 內嘅 `file:///` 絕對路徑**（[docs/ALGORITHM.md](docs/ALGORITHM.md) 等）：改為倉庫相對路徑，避免他人 clone 後連結全部失效。
+- **L4 docs 內嘅本機絕對路徑**（[docs/ALGORITHM.md](docs/ALGORITHM.md) 等）：改為倉庫相對路徑，避免他人 clone 後連結全部失效。
 - **淺色頁文字對比度（實測渲染取样發現）**（[assets/app.css](assets/app.css)）：`~HH:MM` 與「現在到站」用嘅 `--warn #d29922` / `--good #3fb950` 喺 `#f4f6f9` 只有 2.33 / 2.35:1，未達 AA。新增 `--warn-ink #7a5914` / `--good-ink #256c2f`（色相不變、只降亮度）俾文字與列車延遲描邊使用，暗色兩值維持原色（7.80 / 7.75）；`--muted` 淺色由 `#5d6b7c` 調至 `#546070`（喺選中欄底色上先至 3.93 → 4.62）。同時移除 `past`／`none` 嘅 `opacity`（改以 13 / 11.5 / 11 px 字級分層），並將選中欄底色由 `opacity: 0.55` 收細至 `0.16`——0.22 已經會令最深嘅墨色跌到 4.19。
 - **揀中高亮要等下一格動畫框先至反光**（[assets/app.js](assets/app.js)）：`data-pick` 由 `render()` 即時寫入，但列車圓點嘅 `data-picked` / `aria-pressed` / `aria-label` 原本只喺 `syncTrains()`（rAF 驅動）先設定，所以撳落去會有一格「欄位已經變、支車未亮」嘅閃爍；背景分頁 rAF 完全唔跑時更加會一直唔亮。抽出 `paintPickState()` 同時由 `render()` 同 `syncTrains()` 呼叫，令選中屬性同高亮喺撳落嗰個 task 內生效。
 - **狀態列_age_ 用本地經過時鐘**（[lib/mtr-feed.js](lib/mtr-feed.js) `fetchClockMs()`）：裝置校時唔會令「X 秒前更新」突然跳號。
