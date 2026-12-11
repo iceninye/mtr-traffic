@@ -100,7 +100,7 @@ for (const { train, spot } of rows) {
       (spot ? network.name(spot.to, locale) : "-").padEnd(22),
       (spot ? spot.minutes.toFixed(1) : "-").padStart(5),
       train.timeType.padStart(5),
-      (train.delay ? "Y" : "-").padStart(6),
+      (train.delay === true ? "Y" : train.delay === false ? "-" : "?").padStart(6),
     ].join(" "),
   )
   if (train.path[0] !== spot?.from && lastPath) {

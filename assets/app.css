@@ -495,6 +495,165 @@ svg.diagram {
 .foot p { margin: 0 0 4px; }
 
 
+/* ---------- station card ----------
+   A panel over the diagram: the header is the station's published colour with
+   the published ink on it, and the body is neutral so nothing has to be read
+   off a colour block. The 1px border in --text is what carries the outline
+   (20 of the 27 station colours are under 3:1 against the light page and 5
+   against the dark one, so the fill alone cannot draw the boundary). */
+
+.scard {
+  position: fixed;
+  /* Centred with auto margins, not a transform: 100vw includes the scrollbar
+     and would push the card a few pixels off the left edge on a phone. */
+  left: 0;
+  right: 0;
+  bottom: 0;
+  margin: 0 auto;
+  width: min(100%, 640px);
+  max-height: 62vh;
+  display: flex;
+  flex-direction: column;
+  background: var(--panel);
+  color: var(--text);
+  border: 1px solid var(--text);
+  border-bottom: none;
+  border-radius: 14px 14px 0 0;
+  box-shadow: 0 -10px 30px rgb(0 0 0 / 0.38);
+  z-index: 20;
+}
+
+.scard[hidden] { display: none; }
+
+.scard-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  background: var(--sc-bg, var(--panel-2));
+  color: var(--sc-fg, var(--text));
+  border-bottom: 1px solid var(--text);
+  border-radius: 13px 13px 0 0;
+}
+
+.scard-names {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+/* Large text: every published ink clears 3:1 on its own station colour at
+   this size, which is why the name is not set smaller. */
+.scard-names b { font-size: 20px; font-weight: 700; line-height: 1.25; }
+.scard-names span { font-size: 12.5px; opacity: 0.85; }
+
+.scard .sc-close {
+  min-width: 40px;
+  min-height: 40px;
+  padding: 0;
+  font-size: 20px;
+  font-weight: 700;
+  line-height: 1;
+  color: inherit;
+  background: transparent;
+  border: 1px solid currentColor;
+  border-radius: 10px;
+}
+
+.scard-body {
+  padding: 12px 14px 16px;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+.scard-body h3 {
+  margin: 0 0 6px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--muted);
+}
+
+.scard-body section + section { margin-top: 14px; }
+
+.sc-xfer {
+  margin: 0 0 10px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.sc-tag {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+}
+
+.sc-dir {
+  margin: 0 0 4px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+  font-size: 13px;
+}
+
+.sc-arrow { font-size: 11px; line-height: 1; }
+.sc-arrow[data-dir="UP"] { color: var(--up-ink); }
+.sc-arrow[data-dir="DOWN"] { color: var(--down-ink); }
+.sc-dir b { font-weight: 700; }
+.sc-dir i { font-style: normal; font-size: 12px; color: var(--muted); }
+.sc-dir em { font-style: normal; color: var(--muted); }
+
+.sc-fac details { border-top: 1px solid var(--edge); }
+.sc-fac details:last-of-type { border-bottom: 1px solid var(--edge); }
+
+.sc-fac summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 0;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.sc-fac summary em { font-style: normal; font-size: 12px; color: var(--muted); }
+
+.sc-fac ul { margin: 0 0 8px; padding-left: 18px; }
+.sc-fac li { margin: 2px 0; font-size: 13px; }
+
+.sc-exit {
+  margin-left: 6px;
+  padding: 0 6px;
+  border: 1px solid var(--edge);
+  border-radius: 4px;
+  background: var(--panel-2);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.sc-note, .sc-none { margin: 8px 0 0; font-size: 11.5px; color: var(--muted); }
+
+.sc-links ul { margin: 0; padding-left: 18px; }
+.sc-links li { margin: 3px 0; font-size: 13px; }
+.sc-links a { color: var(--text); }
+
+/* A station row is a button now, so it takes a focus ring like one. The ring
+   is keyboard-only (:focus-visible): a tap or a click that opens or closes the
+   card must not leave a stray outline behind on a phone. The default outline
+   is suppressed so the ring is always the one drawn here. */
+.dg-row { cursor: pointer; }
+.dg-row:focus { outline: none; }
+.dg-row:focus-visible .dg-row-bg { stroke: var(--text); stroke-width: 1.6; }
+
 /* ---------- visual polish ----------
    Paint-only refinements: colour and smoothing. */
 :root { color-scheme: dark; accent-color: var(--tml-lite); }

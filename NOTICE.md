@@ -53,3 +53,20 @@ MIT 授權全文見上游 repo 的 `LICENSE`。使用或再分發時請保留本
 改作聲明（adaptation）：原表格只係「站名 → 底色／字色」嘅對應；本專案將佢哋轉成以車站代碼為鍵嘅 JavaScript 常數，並另外加入 `capsuleColor()`，喺**唔改色相與飽和度**嘅前提下只調整亮度，使半透明（`0.7`）上色後同頁面底色嘅對比達到 WCAG 非文字對比 3:1。因此顯示用嘅 hex 可能同原始表格略有出入，原始數值完整保留喺 [`docs/mtr_code_artifact.md`](docs/mtr_code_artifact.md)。來源資料僅限上述公開頁面，冇使用任何港鐵內部規格書、設計手冊或圖檔。
 
 再分發或公開衍生版本時，須按 CC BY-SA 4.0 署名並沿用相同授權；瀏覽器端嘅署名由頁尾「車站顏色來自 維基百科（CC BY-SA 4.0）」連結承擔。
+
+## 6. 車站設施與無障礙資料（`data/tml-stations-info.json`）
+
+`data/tml-stations-info.json` 由 `tools/build_station_info.py` 從**香港特別行政區政府資料一線通（DATA.GOV.HK）**嘅公開資料集抽出：
+
+- 資料集：MTR Corporation Limited — Barrier Free Facilities（<https://data.gov.hk/tc-data/dataset/b1c7f064-21e1-4229-984d-f59a9bfeedf5>）
+- 原始檔：`https://opendata.mtr.com.hk/data/barrier_free_facilities.csv`、`barrier_free_facility_category.csv`、`mtr_lines_and_stations.csv`
+- **快照日期**：來源檔案伺服器回報 `Last-Modified: Sat, 24 Jun 2023`，因此站卡顯示嘅日期為 **2023-06-24**；車站設施可能其後已變更，資料僅供參考。
+- 改作聲明（adaptation）：只保留屯馬綫 27 站、`Value = Y` 嘅項目，由 36 項欄位精簡為 `k`（項目代碼）／`g`（分類）／`zh`（中文名）／`cat`（分類名）／`exitsZh`（港鐵原文出口說明），並還原來源檔內嘅 HTML entity；來源中文名稱原文照錄（包括來源本身嘅錯字），未作改寫。
+- 車站卡內嘅 PDF 連結指向港鐵公開檔案（`https://www.mtr.com.hk/archive/{ch|en}/services/{layouts|maps}/{站碼}.pdf`），本專案**只提供連結，唔儲存或再分發 PDF 內容**。
+- 本專案唔包含任何港鐵官方內部數據；無障礙設施屬上述公開資料集，唔係內部規格。
+
+使用或再分發此檔案時，須清楚標示資料來源，並鳴謝香港特別行政區政府、相關機構（港鐵）及 DATA.GOV.HK；瀏覽器端嘅署名由頁尾「車站設施來自 data.gov.hk」連結承擔。
+
+## 7. 周邊地圖標籤（v0.5.0 預留）
+
+本節於 v0.5.0 生效：屆時車站卡會加入由**地政總署 Lands Department** Vector Map Label API 抽出嘅周邊建築／地標標籤，以及由 **OpenStreetMap** 提供嘅出口資料。依地政總署 Map API 條款，顯示時須於地圖版面標示 Lands Department 標誌及版權聲明「Map from Lands Department」；OSM 部分沿用第 2 節嘅 ODbL 署名。

@@ -2,6 +2,25 @@
 
 所有重要改動都會記錄喺此檔。
 
+## [0.4.0] - 2026-12-10
+
+右欄精簡為最近 2 班、對照港鐵公開 `Next_Train_DataDictionary_v1.7` 收緊解析器、加上撳站彈出嘅車站資訊卡。
+
+### 新增
+- **車站資訊卡**（[assets/station-card.js](assets/station-card.js)、[index.html](index.html)、[assets/app.css](assets/app.css)、[assets/app.js](assets/app.js)）：撳（或 Tab 聚焦後 Enter／空白鍵）任何車站列即彈出；頂欄用該站公開底色與公開字色（站名 20px 粗體），卡內列出該站兩個方向最多 4 班實時班次、可轉乘路綫、無障礙設施（出入口 `AJ` 與行動不便 `MJ` 預設展開，聽覺 `HJ` 與視覺 `VJ` 收摺並標明項數）同已核實可用嘅港鐵公開 PDF 連結。開卡唔會取消已揀列車；`Esc`、`×` 或撳另一個站即可換站／關閉並把焦點交返原列。
+- **車站卡靜態資料**（[data/tml-stations-info.json](data/tml-stations-info.json)、[tools/build_station_info.py](tools/build_station_info.py)）：由 data.gov.hk 公開無障礙資料集抽出 27 站共 588 項 `Value = Y` 設施與 6 條連結；`ensure_ascii=False` 原生 UTF-8，約 68 KB（gzip 2.6 KB），並保留 `exits[]` 與 `meta.attribution` 予 v0.5.0。快照日期取自來源 CSV 嘅 `Last-Modified`（2023-06-24），站卡照實顯示。
+- **署名**（[NOTICE.md](NOTICE.md) 第 6、7 節、頁尾）：新增 data.gov.hk／港鐵無障礙資料再分發條款與快照說明，並預留地政總署 Map API 署名章節。
+
+### 修正
+- **v1.7 協議核對**（[lib/mtr-schedule.js](lib/mtr-schedule.js)）：`status === 0` 一律當通告而唔當看板；`ttnt` 缺失或非法時改由 `time` 推算分鐘（`time` 先係文件定義嘅預估鐘點），兩者皆無先丟行；`valid` 只喺明確否定值先擋；`plat` 同時接受數字與字串；`isdelay` 改三態（`true`／`false`／`null`），UI 只喺 `=== true` 顯示延誤橫幅與 `data-delay`。
+- **右欄最近 2 班**（[assets/app.js](assets/app.js)）：`MAX_TTNT` 由 3 改 2，並先按 `dueAt` 排序再截取；看板全量、班距計算與全綫時刻推算一律不變。
+
+### 快取、測試與文件
+- **Service Worker 升至 `v5`**（[sw.js](sw.js)、[tools/validate_sw.mjs](tools/validate_sw.mjs)）：新增 `assets/station-card.js` 與 `data/tml-stations-info.json`；驗證器改為要求 `data/` 內每個檔案都列入 SHELL（堵住 runtime fetch 唔會被 import 鏈發現嘅盲點）。
+- **驗證器**（[tools/validate_data.mjs](tools/validate_data.mjs)、[tools/validate_feed_errors.mjs](tools/validate_feed_errors.mjs)）：新增站卡資料檔校驗（27 站、每站 20–25 項、分類、連結格式、無 HTML entity 殘留、`exits` 陣列）與 35 條 v1.7 協議合成斷言。
+- **CI**：`.github/workflows/test.yml` 改為對 `tools/*.py` 全部做 `py_compile`。
+- **文件**（[docs/ALGORITHM.md](docs/ALGORITHM.md)、[docs/DECISIONS.md](docs/DECISIONS.md)、[docs/DATA.md](docs/DATA.md)、[docs/APP.md](docs/APP.md)）：補錄公開回傳欄位實測表、我方假設、D10／D11 與 v0.5.0 `exits` 介面契約。
+
 ## [0.3.0] - 2026-12-09
 
 全面重構純公開數據列車推算、跨站串連、進離站鎖定、終點站交接同班距演算法（零港鐵內部數據），修復全程時長偏短、未夠鐘進離站、終點站消失與繁忙班距誤算成 2 分等問題。

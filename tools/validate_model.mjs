@@ -8,6 +8,7 @@ import { createEdgeTracker, createTracker, follow, TERMINAL_MIN_HOLD_SEC } from 
 import { estimateTrains, setChainToleranceMs, setHopModel } from "../lib/mtr-estimate.js"
 import { createNetwork } from "../lib/mtr-network.js"
 import { STRINGS } from "../assets/strings.js"
+import { sortByDue } from "../assets/helpers.js"
 import { CAPSULE_ALPHA, CAPSULE_RING, MIN_CAPSULE_CONTRAST, STATION_COLORS, THEME_BG, capsuleColor, contrastRatio, hexToRgb, paintedCapsule, rgbToHsl } from "../assets/station-colors.js"
 import { DWELL_SEC, TURN_MIN_SEC, buildSchedule, hhmm, passedCount } from "../assets/train-schedule.js"
 
@@ -538,6 +539,26 @@ for (const dark of [false, true]) {
     const ratio = contrastRatio(sheetVar(name, dark), over(sheetVar(tint, dark), bg, 0.14))
     check(ratio >= 4.5, `--${name} clears 4.5:1 on its own header tint on the ${label} page (got ${ratio.toFixed(2)})`)
   }
+}
+
+// The two right-hand columns print the nearest two trains, so the ordering has
+// to come from the clock and not from the feed's row order — and the trimming
+// must not touch the list the headway maths reads.
+{
+  const base = Date.parse("2026-12-10T00:44:52+08:00")
+  const board = [
+    { dest: "WKS", ttnt: 9, dueAt: base + 9 * 60_000 },
+    { dest: "WKS", ttnt: 2, dueAt: base + 2 * 60_000 },
+    { dest: "WKS", ttnt: 0, dueAt: base },
+    { dest: "WKS", ttnt: 5, dueAt: base + 5 * 60_000 },
+  ]
+  const ordered = sortByDue(board)
+  check(ordered.map((t) => t.ttnt).join() === "0,2,5,9", "the display order is by clock, not by feed row")
+  check(ordered.slice(0, 2).map((t) => t.ttnt).join() === "0,2", "the two printed trains are the nearest two")
+  check(board.length === 4 && board[0].ttnt === 9, "sorting leaves the board's own list untouched")
+  check(sortByDue([]).length === 0 && sortByDue(undefined).length === 0, "an empty or missing board sorts to nothing")
+  const unknown = sortByDue([{ ttnt: 3 }, { ttnt: 1, dueAt: base }])
+  check(unknown[0].ttnt === 1, "a reading without a due clock sorts last")
 }
 
 if (failed) process.exit(1)
