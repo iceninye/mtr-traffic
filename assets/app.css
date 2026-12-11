@@ -509,7 +509,14 @@ svg.diagram {
   bottom: max(24px, calc(env(safe-area-inset-bottom, 0px) + 16px));
   margin: 0 auto;
   width: min(calc(100% - 24px), 640px);
-  max-height: min(80vh, 760px);
+  /* Cap to the real viewport, not 80vh: on a short desktop window (1280x720,
+     MacBook Safari) 80vh leaves the card taller than the space under the sticky
+     header, so its mosaic head bar, station name and the x close get clipped.
+     Reserving ~128px of combined top+bottom clearance (with a 760px ceiling for
+     tall screens) keeps the whole head bar visible; dvh tracks the mobile URL
+     bar, with the vh line as the fallback for browsers without dvh. */
+  max-height: min(calc(100vh - 128px), 760px);
+  max-height: min(calc(100dvh - 128px), 760px);
   display: flex;
   flex-direction: column;
   background: var(--panel);
@@ -517,7 +524,9 @@ svg.diagram {
   border: 1px solid var(--text);
   border-radius: 16px;
   box-shadow: 0 10px 30px rgb(0 0 0 / 0.38), 0 -4px 14px rgb(0 0 0 / 0.22);
-  z-index: 20;
+  /* Above every sticky header element: .top is z-index 30, so the card must
+     clear it or the header paints over the head bar on a short window. */
+  z-index: 40;
 }
 
 @media (min-width: 640px) {
