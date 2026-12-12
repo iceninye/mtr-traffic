@@ -12,6 +12,7 @@ import { sortByDue } from "../assets/helpers.js"
 import { CAPSULE_ALPHA, CAPSULE_RING, MIN_CAPSULE_CONTRAST, STATION_COLORS, THEME_BG, capsuleColor, contrastRatio, hexToRgb, paintedCapsule, rgbToHsl } from "../assets/station-colors.js"
 import { DWELL_SEC, TURN_MIN_SEC, buildSchedule, hhmm, passedCount } from "../assets/train-schedule.js"
 import { hkToday, pickObservedTemp, weatherLine } from "../assets/weather.js"
+import { exitBadgeHtml, mosaicPalette, mosaicSvg, mosaicTiles } from "../assets/station-card.js"
 
 const root = fileURLToPath(new URL("..", import.meta.url))
 const read = (p) => JSON.parse(readFileSync(join(root, p), "utf8"))
@@ -479,6 +480,103 @@ check(Number.isFinite(wild.runSec("SIH", "TIS")), "capped state still yields a f
   check(trk3.frame(T1).some((r) => r.dir === "DOWN"), "single missed-poll coast still shows the train when the platform was not polled")
 }
 
+// 7. Shek Mun duplicate-train deduplication — off-peak 5.8 min headway with
+//    TSH UP [4, 10], SHM UP [1, 7], CIO UP [3, 9]: overlapping coasting+fresh
+//    or split chains near SHM must merge into 1 UP train, never two markers
+//    clamped 0.25 km apart.
+{
+  const rev = [...model.order].reverse()
+  const shmKm = model.km("SHM")
+  const tshKm = model.km("TSH")
+  const cioKm = model.km("CIO")
+  const T0 = 1_766_500_000_000
+  const M = (mins) => T0 + mins * 60_000
+  const board = (station, observedAt, trains) => ({ station, observedAt, trains })
+  const o = (station, dest, ttnt, dueAt, observedAt) => ({ station, dest, ttnt, dueAt, observedAt, timeType: "A", source: "-" })
+  const boards = [
+    board("TSH", T0, [{ dest: "TUM", ttnt: 4 }, { dest: "TUM", ttnt: 10 }]),
+    board("SHM", T0, [{ dest: "TUM", ttnt: 1 }, { dest: "TUM", ttnt: 7 }]),
+    board("CIO", T0, [{ dest: "TUM", ttnt: 3 }, { dest: "TUM", ttnt: 9 }]),
+    board("STW", T0, [{ dest: "TUM", ttnt: 5 }, { dest: "TUM", ttnt: 11 }]),
+  ]
+  const nearShm = (list) => list.filter((r) => r.dir === "UP" && r.km >= cioKm - 0.5 && r.km <= tshKm + 0.5)
+
+  // 7a: earlier coasting run near SHM + fresh 3-reading chain -> fresh kept, 1 UP train.
+  const trkA = createTracker(model)
+  const Tprev = T0 - 20_000
+  const oldCoast = {
+    path: rev.slice(0, rev.indexOf("TAW") + 1),
+    dest: "TAW",
+    plat: "1",
+    obs: [
+      o("SHM", "TAW", 1, M(1) - 25_000, Tprev),
+      o("CIO", "TAW", 2, M(2) + 25_000, Tprev),
+    ],
+  }
+  trkA.update({ fallback: [oldCoast], headwayOf: () => 348, boards: [] }, Tprev)
+  trkA.frame(Tprev)
+  const freshReal = {
+    path: rev,
+    dest: "TUM",
+    plat: "1",
+    obs: [
+      o("SHM", "TUM", 1, M(1), T0),
+      o("CIO", "TUM", 3, M(3), T0),
+      o("STW", "TUM", 5, M(5), T0),
+    ],
+  }
+  trkA.update({ fallback: [freshReal], headwayOf: () => 348, boards }, T0)
+  const shownA = nearShm(trkA.frame(T0))
+  check(shownA.length === 1 && shownA[0].dest === "TUM", `7a: SHM coast+fresh dedupes to 1 fresh TUM train near ${shmKm.toFixed(1)} km (got ${shownA.length})`)
+
+  // 7b: two fresh split chains near SHM (3 readings vs 2 readings, 35s offset) -> richer wins, 1 UP train.
+  const trkB = createTracker(model)
+  const splitSmall = {
+    path: rev.slice(0, rev.indexOf("TAW") + 1),
+    dest: "TAW",
+    plat: "1",
+    obs: [
+      o("SHM", "TAW", 1, M(1) - 35_000, T0),
+      o("CIO", "TAW", 2, M(2) + 20_000, T0),
+    ],
+  }
+  trkB.update({ fallback: [splitSmall, freshReal], headwayOf: () => 348, boards }, T0)
+  const shownB = nearShm(trkB.frame(T0))
+  check(shownB.length === 1 && shownB[0].readings === 3, `7b: two fresh split chains near SHM keep richer 3-reading train (got ${shownB.length})`)
+
+  // 7c: two equally fresh runs near SHM (same readings count), one picked -> picked run survives.
+  const trkC = createTracker(model)
+  const eqBase = {
+    path: rev,
+    dest: "TUM",
+    plat: "1",
+    obs: [
+      o("SHM", "TUM", 1, M(1), Tprev),
+      o("CIO", "TUM", 3, M(3), Tprev),
+    ],
+  }
+  const eqClone = {
+    path: rev.slice(0, rev.indexOf("TAW") + 1),
+    dest: "TAW",
+    plat: "1",
+    obs: [
+      o("SHM", "TAW", 1, M(1) - 35_000, T0),
+      o("CIO", "TAW", 2, M(2) + 20_000, T0),
+    ],
+  }
+  trkC.update({ fallback: [eqBase], headwayOf: () => 348, boards: [] }, Tprev)
+  const pickedId = trkC.runs[0].id
+  trkC.setPickId(pickedId)
+  trkC.update({
+    fallback: [{ ...eqBase, obs: [o("SHM", "TUM", 1, M(1), T0), o("CIO", "TUM", 3, M(3), T0)] }, eqClone],
+    headwayOf: () => 348,
+    boards,
+    pickId: pickedId,
+  }, T0)
+  const shownC = nearShm(trkC.frame(T0, pickedId))
+  check(shownC.length === 1 && shownC[0].id === pickedId, `7c: duplicate merge preserves picked UP run at SHM (got ${shownC.length})`)
+}
+
 /* ------------------------------------------- one train's arrival readout */
 
 // A full-line trip leaving at T0, placed by the model alone, then read out at
@@ -716,46 +814,56 @@ for (const dark of [false, true]) {
   check(unknown[0].ttnt === 1, "a reading without a due clock sorts last")
 }
 
-/* --------------------------------- the station card's tiled head colours */
+/* --------------------------------- the station card's mosaic & exit signs */
 
-// assets/app.css paints the card head as the published station colour under
-// darkening-only layers: 18 % black grout lines and a 5 % black sheen. Every
-// layer darkens, never lightens, so published white inks improve and light
-// tiles with black inks stay far above the floor. The name sets at 20 px/700,
-// WCAG large text: the floor is 3.0:1, checked on the bare tile, the sheen,
-// and the full grout+sheen stack for all 27 stations. Do not raise this to
-// 4.5 — MEF (white on #1e90ff, 3.24) and KSR (white on #cc5500, 4.31) are
-// published pairs that satisfy large text as they stand, and 4.5 would force
-// rewriting the source colours.
-const headBg = /\.scard-head\s*\{[\s\S]*?background:([\s\S]*?);\n\s*color/.exec(css)
-check(headBg, "the card head keeps a CSS-mosaic background")
-const groutMatch = [...(headBg?.[1] ?? "").matchAll(/rgb\(0 0 0 \/ (0\.\d+)\) 0 1px/gu)].map((m) => Number(m[1]))
-const sheenMatch = /(rgb\(0 0 0 \/ (0\.\d+)\) 0 7px)/u.exec(headBg?.[1] ?? "")
-check(groutMatch.length === 2 && groutMatch.every((a) => a === 0.18), `grout lines are black at 18 % (got ${groutMatch.join(",")})`)
-check(sheenMatch && Number(sheenMatch[2]) <= 0.05, `the sheen layer is at most 5 % black (got ${sheenMatch ? sheenMatch[2] : "missing"})`)
+// assets/station-card.js generates a seeded 16x5 inline SVG mosaic per station
+// (70% primary / 25% transition / 5% accent) with subtle grout lines, and
+// assets/app.css paints it behind the published ink; dark inks get a 1px light
+// contrast outline for crisp glyph edges. All 27x4 tiles + grout blends must
+// still clear WCAG AA large text (3.0:1).
+check(/\.scard-head\s*\{[\s\S]*?background-image:\s*var\(--sc-mosaic/u.test(css), "the card head paints the seeded inline SVG mosaic")
+check(/\.scard-head\[data-ink="dark"\]\s+\.scard-names\s+b\s*\{[\s\S]*?-webkit-text-stroke:\s*1px/u.test(css), "dark station names carry a 1 px light contrast stroke")
 {
-  const grout = groutMatch[0] ?? 0.18
-  const sheen = sheenMatch ? Number(sheenMatch[2]) : 0.05
-  const black = [0, 0, 0]
   const mix = (top, under, t) => top.map((v, i) => v * t + under[i] * (1 - t))
   let worst = { ratio: Infinity, code: "", where: "" }
   for (const [code, color] of Object.entries(STATION_COLORS)) {
-    const base = hexToRgb(color.bg)
-    const surfaces = [
-      ["tile", base],
-      ["sheen", mix(black, base, sheen)],
-      ["grout", mix(black, base, grout)],
-      ["stack", mix(black, mix(black, base, sheen), grout)],
-    ]
-    for (const [where, surf] of surfaces) {
-      const ratio = contrastRatio(color.fg, surf)
-      if (ratio < worst.ratio) worst = { ratio, code, where }
-      check(ratio >= 3.0, `${code} head ink clears 3:1 on the ${where} (got ${ratio.toFixed(2)})`)
+    const svgA = mosaicSvg(code)
+    const svgB = mosaicSvg(code)
+    check(svgA === svgB && svgA.includes("<path"), `${code} mosaic SVG is deterministic and draws grout lines`)
+    const tiles = mosaicTiles(code)
+    const counts = { primary: 0, trans: 0, accent: 0 }
+    for (const tile of tiles) {
+      if (tile === "primary") counts.primary += 1
+      else if (tile === "accent") counts.accent += 1
+      else counts.trans += 1
+    }
+    check(
+      tiles.length === 80 && counts.primary === 56 && counts.trans === 20 && counts.accent === 4,
+      `${code} mosaic split is 70/25/5 (got ${counts.primary}/${counts.trans}/${counts.accent})`,
+    )
+    const palette = mosaicPalette(code)
+    for (const role of ["primary", "transA", "transB", "accent"]) {
+      const base = hexToRgb(palette[role])
+      const grouted = mix(palette.groutRgb, base, palette.groutAlpha)
+      for (const [where, surf] of [[role, base], [`${role}+grout`, grouted]]) {
+        const ratio = contrastRatio(color.fg, surf)
+        if (ratio < worst.ratio) worst = { ratio, code, where }
+        check(ratio >= 3.0, `${code} head ink clears 3:1 on ${where} (got ${ratio.toFixed(2)})`)
+      }
     }
   }
-  console.log(`  · card head mosaic: worst ink ${worst.code} on ${worst.where} = ${worst.ratio.toFixed(2)}:1 (floor 3.0, large text)`)
+  console.log(`  · card head 70/25/5 mosaic: worst ink ${worst.code} on ${worst.where} = ${worst.ratio.toFixed(2)}:1 (floor 3.0, large text)`)
 }
 check(contrastRatio("#ffffff", STATION_COLORS.MEF.bg) > 3 && contrastRatio("#ffffff", STATION_COLORS.MEF.bg) < 4.5, "MEF is a published large-text pair (3.0..4.5), the reason the floor is 3.0")
+
+// Exit dual-cell "出 / EXIT" badge: 1-char & 2-char codes, screen-reader aria, WCAG 4.5:1 ink.
+{
+  const b1 = exitBadgeHtml("B", STRINGS.tc.cardExitLabel("B"))
+  const b2 = exitBadgeHtml("A1", STRINGS.tc.cardExitLabel("A1"))
+  check(b1.includes('role="img"') && b1.includes('aria-label="出口 B"') && b1.includes('aria-hidden="true"') && b1.includes("EXIT") && b1.includes("<svg"), "1-char exit badge includes accessible label, decorative mark, and geometric icon")
+  check(b1.includes('data-len="1"') && b2.includes('data-len="2"') && b2.includes('aria-label="出口 A1"'), "exit badge marks 1-char and 2-char exit codes distinctly")
+  check(contrastRatio("#ffffff", "#008647") >= 4.5 && contrastRatio("#ffffff", "#557488") >= 4.5, "exit badge green & slate-blue tiles clear 4.5:1 for white ink")
+}
 
 /* ------------------------------------------------------- the weather line */
 

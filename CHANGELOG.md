@@ -2,6 +2,21 @@
 
 所有重要改動都會記錄喺此檔。
 
+## [0.5.2] - 2026-12-12
+
+修復石門實機同方向重複列車貼住入站，並升級車站卡頂欄為 70/25/5 真馬賽克＋深色站名 1px 對比描邊，以及「出 / EXIT」雙格出口指示牌。
+
+### 修復
+- **同方向重複列車去重**（[lib/tml-motion.js](lib/tml-motion.js)）：`update()` 新增 `dedupeRuns()`，共用幽靈檢查 `isGhostRun` 與站板前後兩班間隔 `freshBoardGap`。當同方向非總站列車（含已滑行舊鏈＋本輪新鏈，或被拆開嘅兩條鏈）時間距低於 `min(90s, headway × 0.45)`、軌距低於 `0.45 km` 且缺同輪兩班鐵證，或附近站板明顯顯示前兩班間隔遠大過該距離（例如石門上行 `1 / 7`）時，直接合併淘汰重複 run（優先序：非幽靈 ＞ 本輪新鮮配對 ＞ `activePickId` ＞ 讀數較多 ＞ 追蹤較久），防止靠 `SAFE_SPACING_KM` 並排貼住入站；淘汰時同時轉移 `passes` 與被選中 `id`。
+
+### 視覺升級
+- **站卡 70/25/5 固定種子馬賽克＋深色字 1px 對比描邊**（[assets/station-card.js](assets/station-card.js)、[assets/app.css](assets/app.css)）：取代原本單調格紋漸變，改按站色 HSL 同站碼 FNV-1a/Mulberry32 固定種子離線生成 16×5 inline SVG 馬賽克底圖（70% 主色、25% 過渡深淺鄰色、5% 高彩提亮點綴配細微磚縫）；深色字站頂欄（`data-ink="dark"`）加上 `paint-order: stroke fill`＋`1px` 淺色對比描邊／陰影，兼顧 Safari 與 Chrome 筆畫清晰度。
+- **「出 / EXIT」雙格出口指示牌**（[assets/station-card.js](assets/station-card.js)、[assets/app.css](assets/app.css)、[assets/strings.js](assets/strings.js)）：純前端 CSS＋inline 幾何 SVG「出」字圖標重現雙格指示牌——左格 `#008647` 綠底「出 / EXIT」（設 `aria-hidden`、外層讀作 `出口 X`）、右格 `#0E1C26` 深藍黑底配 `#557488` 灰藍方塊白色粗體字碼（統一 `58×28px` 對齊地標、單雙字皆不換行不溢出，深淺主題加微邊框防融入背景）。
+
+### 快取、測試與文件
+- **Service Worker 升至 `v11` 與版本 `0.5.2`**（[sw.js](sw.js)、[tools/validate_sw.mjs](tools/validate_sw.mjs)、[assets/app.js](assets/app.js)、[docs/APP.md](docs/APP.md)）。
+- **新增第 7 節與馬賽克／出口徽章驗證**（[tools/validate_model.mjs](tools/validate_model.mjs)）：重現石門 `1 / 7`（`5.8 分` 班距）滑行＋新鏈、雙拆鏈與 `activePickId` 保護三情境，並斷言 27 站 × 4 色塊及其磚縫疊色均達 WCAG 大文字 **≥ 3.0:1** 與出口雙格牌對比 **≥ 4.5:1**。
+
 ## [0.5.1] - 2026-12-12
 
 針對實機發現嘅兩個 bug 嘅緊急修復：短桌面視窗下車站卡頂部被頁首遮住，以及啟德空站畫出幽靈列車。
