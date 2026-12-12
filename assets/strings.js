@@ -104,6 +104,7 @@ export const STRINGS = {
     // only what MTR's own barrier-free data names for that exit, so an exit
     // with no badge says nothing either way.
     cardExitsTitle: "出口與周邊地標",
+    cardExitLabel: (id) => `出口 ${id}`,
     cardExitsNone: "暫無出口資料",
     cardExitsFilterLabel: "搜尋出口或地標",
     cardExitsFilterPlaceholder: "搜尋大廈、屋苑、地標…",

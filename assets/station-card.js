@@ -13,7 +13,16 @@
 // itself only when its markup actually changes (the dataset.html guard below)
 // keeps a tap on a link from being lost to a replaced node.
 
-import { STATION_COLORS, contrastRatio, stationText } from "./station-colors.js"
+import {
+  STATION_COLORS,
+  contrastRatio,
+  hexToRgb,
+  hslToRgb,
+  relativeLuminance,
+  rgbToHex,
+  rgbToHsl,
+  stationText,
+} from "./station-colors.js"
 import { sortByDue } from "./helpers.js"
 
 // The two directions, in the order the diagram lists them.
@@ -38,6 +47,158 @@ const ART = {
   map:
     '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">' +
     '<path d="M4 6l5-2 6 2 5-2v14l-5 2-6-2-5 2z"/><path d="M9 4v14M15 6v14"/><circle cx="12" cy="11" r="1.6"/></svg>',
+}
+
+function clamp(value, lo, hi) {
+  return Math.min(hi, Math.max(lo, value))
+}
+
+function wrapHue(h) {
+  return ((h % 360) + 360) % 360
+}
+
+function guardContrast(hsl, fg, floor = 3.05) {
+  let [h, s, l] = hsl
+  let hex = rgbToHex(hslToRgb([wrapHue(h), clamp(s, 0, 1), clamp(l, 0, 1)]))
+  if (contrastRatio(fg, hex) >= floor) return hex
+  const darkInk = relativeLuminance(fg) < 0.2
+  const dir = darkInk ? 1 : -1
+  for (let i = 1; i <= 80; i += 1) {
+    l = clamp(l + dir * 0.01, 0, 1)
+    hex = rgbToHex(hslToRgb([wrapHue(h), clamp(s, 0, 1), l]))
+    if (contrastRatio(fg, hex) >= floor) return hex
+  }
+  return hex
+}
+
+function fnv1a(text) {
+  let hash = 0x811c9dc5
+  for (let i = 0; i < text.length; i += 1) {
+    hash ^= text.charCodeAt(i)
+    hash = Math.imul(hash, 0x01000193)
+  }
+  return hash >>> 0
+}
+
+function mulberry32(seed) {
+  let a = seed >>> 0
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0
+    let t = Math.imul(a ^ (a >>> 15), 1 | a)
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+  }
+}
+
+export function mosaicPalette(code) {
+  const { bg, fg } = STATION_COLORS[code] ?? { bg: "#f7fbff", fg: "#16202c" }
+  const [h, s, l] = rgbToHsl(hexToRgb(bg))
+  const darkInk = relativeLuminance(fg) < 0.2
+  if (l < 0.08) {
+    return {
+      primary: bg,
+      transA: "#171717",
+      transB: "#242424",
+      accent: "#3d3d3d",
+      grout: "rgba(255,255,255,0.12)",
+      groutRgb: [255, 255, 255],
+      groutAlpha: 0.12,
+      darkInk,
+    }
+  }
+  const transA = guardContrast([h - 4, clamp(s * 0.96, 0, 1), clamp(l - 0.065, 0.04, 0.96)], fg)
+  const transB = darkInk
+    ? guardContrast([h + 5, clamp(s * 0.92, 0, 1), clamp(l + 0.06, 0.04, 0.96)], fg)
+    : guardContrast([h + 7, clamp(s * 1.05, 0, 1), clamp(l - 0.035, 0.04, 0.96)], fg)
+  const accent = darkInk
+    ? guardContrast([h + 10, clamp(s + 0.12, 0, 1), clamp(l + 0.11, 0.08, 0.97)], fg)
+    : guardContrast([h - 10, clamp(s + 0.15, 0, 1), clamp(l + 0.07, 0.08, 0.95)], fg)
+  return {
+    primary: bg,
+    transA,
+    transB,
+    accent,
+    grout: "rgba(0,0,0,0.16)",
+    groutRgb: [0, 0, 0],
+    groutAlpha: 0.16,
+    darkInk,
+  }
+}
+
+// Deterministic 16 x 5 tile grid per station: 56 primary (70 %), 20 transition
+// (25 %: 10 transA + 10 transB) and 4 accent (5 %), seeded by station code.
+export function mosaicTiles(code) {
+  const tiles = [
+    ...Array(56).fill("primary"),
+    ...Array(10).fill("transA"),
+    ...Array(10).fill("transB"),
+    ...Array(4).fill("accent"),
+  ]
+  const rand = mulberry32(fnv1a(String(code ?? "")))
+  for (let i = tiles.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(rand() * (i + 1))
+    ;[tiles[i], tiles[j]] = [tiles[j], tiles[i]]
+  }
+  return tiles
+}
+
+export function mosaicSvg(code) {
+  const palette = mosaicPalette(code)
+  const tiles = mosaicTiles(code)
+  const rects = []
+  for (let i = 0; i < tiles.length; i += 1) {
+    const role = tiles[i]
+    if (role === "primary") continue
+    const x = (i % 16) * 12
+    const y = Math.floor(i / 16) * 12
+    rects.push(`<rect x="${x}" y="${y}" width="12" height="12" fill="${palette[role]}"/>`)
+  }
+  const lines = []
+  for (let x = 0.5; x < 192; x += 12) lines.push(`M${x} 0V60`)
+  for (let y = 0.5; y < 60; y += 12) lines.push(`M0 ${y}H192`)
+  return (
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 192 60" width="192" height="60">` +
+    `<rect width="192" height="60" fill="${palette.primary}"/>` +
+    rects.join("") +
+    `<path d="${lines.join("")}" stroke="${palette.grout}" stroke-width="1" fill="none"/>` +
+    `</svg>`
+  )
+}
+
+const mosaicCache = new Map()
+export function mosaicDataUri(code) {
+  const key = String(code ?? "")
+  let uri = mosaicCache.get(key)
+  if (!uri) {
+    uri = `url("data:image/svg+xml,${encodeURIComponent(mosaicSvg(key))}")`
+    mosaicCache.set(key, uri)
+  }
+  return uri
+}
+
+function defaultEscape(text) {
+  return String(text)
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+}
+
+// Dual-cell station exit badge: green left cell ("出" + "EXIT") is purely
+// decorative (aria-hidden) while the outer span speaks aria-label="出口 X".
+export function exitBadgeHtml(exitId, ariaLabel, escape = defaultEscape) {
+  const idStr = String(exitId ?? "")
+  return (
+    `<span class="sc-exit-sign" role="img" aria-label="${escape(ariaLabel)}">` +
+    `<span class="sc-exit-mark" aria-hidden="true">` +
+    `<svg class="sc-exit-chu" viewBox="0 0 20 15" width="14" height="11" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="butt" stroke-linejoin="miter" aria-hidden="true" focusable="false">` +
+    `<path d="M10 1V13.5M4 2.2V6.2H16V2.2M2.5 8.6V13.2H17.5V8.6"/>` +
+    `</svg>` +
+    `<span class="sc-exit-word">EXIT</span>` +
+    `</span>` +
+    `<span class="sc-exit-code" aria-hidden="true"><span class="sc-exit-tile" data-len="${idStr.length}">${escape(idStr)}</span></span>` +
+    `</span>`
+  )
 }
 
 export function createStationCard({ host, strings, name, nameEn, interchange, escapeHtml }) {
@@ -118,10 +279,11 @@ export function createStationCard({ host, strings, name, nameEn, interchange, es
     const rows = exits.map((exit, index) => {
       const panelId = `sc-lm-${index}`
       const label = exit.name && exit.name !== `${exit.id} 出口` ? `<span class="sc-exit-name">${escapeHtml(exit.name)}</span>` : ""
+      const badge = exitBadgeHtml(exit.id, t.cardExitLabel(exit.id), escapeHtml)
       return (
         `<li class="sc-exit-item" data-exit="${escapeHtml(exit.id)}" data-search="${escapeHtml(`${exit.id} ${exit.name ?? ""} ${exit.nameEn ?? ""} ${(exit.landmarks ?? []).map((l) => `${l.n} ${l.en ?? ""}`).join(" ")}`.toLowerCase())}">` +
         `<button type="button" class="sc-exit-head" aria-expanded="false" aria-controls="${panelId}">` +
-        `<b>${escapeHtml(exit.id)}</b>${label}${badgesHtml(exit.accessible)}</button>` +
+        `${badge}${label}${badgesHtml(exit.accessible)}</button>` +
         `<div class="sc-exit-panel" id="${panelId}" hidden>${landmarksHtml(exit)}</div>` +
         `</li>`
       )
@@ -182,6 +344,7 @@ export function createStationCard({ host, strings, name, nameEn, interchange, es
     const t = s()
     const colors = STATION_COLORS[code] ?? { bg: "#f7fbff", fg: "#16202c" }
     const ink = stationText(code)
+    const palette = mosaicPalette(code)
     // The line colour comes from the public system map; the ink on it is
     // chosen so the code stays readable whichever colour it is painted on.
     const tags = (interchange[code] ?? [])
@@ -192,8 +355,9 @@ export function createStationCard({ host, strings, name, nameEn, interchange, es
       .join("")
     host.style.setProperty("--sc-bg", colors.bg)
     host.style.setProperty("--sc-fg", ink)
+    host.style.setProperty("--sc-mosaic", mosaicDataUri(code))
     return (
-      `<div class="scard-head">` +
+      `<div class="scard-head" data-ink="${palette.darkInk ? "dark" : "light"}">` +
       `<div class="scard-names"><b id="scard-title">${escapeHtml(name(code))}</b><span>${escapeHtml(nameEn(code))}</span></div>` +
       `<button type="button" class="btn sc-close" aria-label="${escapeHtml(t.cardClose)}">×</button>` +
       `</div>` +
@@ -277,6 +441,7 @@ export function createStationCard({ host, strings, name, nameEn, interchange, es
     delete host.dataset.code
     host.style.removeProperty("--sc-bg")
     host.style.removeProperty("--sc-fg")
+    host.style.removeProperty("--sc-mosaic")
     const target = returnFocus
     returnFocus = null
     if (target && typeof target.focus === "function" && document.contains(target)) target.focus()
