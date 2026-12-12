@@ -422,6 +422,63 @@ check(Number.isFinite(wild.runSec("SIH", "TIS")), "capped state still yields a f
   check(TERMINAL_HOLD_SEC === 180 && SHORT_TERMINAL_HOLD_SEC === 90 && TERMINAL_MIN_HOLD_SEC === 75, "terminus & short-turn hold constants match spec")
 }
 
+// 6. Ghost-stop veto — the 啟德 00:02 field report. Real night boards (headway
+//    ~6.8 min) where the 啟德 down platform is EMPTY (down next 4 min, up next
+//    7 min) must never render a car clinging to that platform, even when the
+//    estimator hands motion a mis-chained/lingering run. This pins the two arms
+//    of the veto (parked dot + arrow-into-empty-forward-board) and the two
+//    protections that must NOT break: a genuine train heading to a
+//    board-confirmed station, and single missed-poll coasting.
+{
+  const trk = createTracker(model)
+  const rev = [...model.order].reverse()
+  const T0 = 1_766_400_000_000
+  const M = (mins) => T0 + mins * 60_000
+  const board = (station, observedAt, trains) => ({ station, observedAt, trains })
+  const o = (station, dest, ttnt, dueAt, observedAt) => ({ station, dest, ttnt, dueAt, observedAt, timeType: "A", source: "-" })
+  // The user's exact 00:02 readings, read this cycle.
+  const boards0 = [
+    board("TKW", T0, [{ dest: "WKS", ttnt: 7 }, { dest: "TUM", ttnt: 4 }]),
+    board("SUW", T0, [{ dest: "WKS", ttnt: 2 }, { dest: "TUM", ttnt: 2 }]),
+    board("KAT", T0, [{ dest: "WKS", ttnt: 4 }, { dest: "TUM", ttnt: 7 }]),
+    board("DIH", T0, [{ dest: "WKS", ttnt: 6 }, { dest: "TUM", ttnt: 4 }]),
+    board("HIK", T0, [{ dest: "WKS", ttnt: 5 }]),
+  ]
+  // Two REAL trains that match their boards, PLUS two mis-chained phantoms
+  // parked right on the empty 啟德 platforms (the estimator's worst case).
+  const fallback0 = [
+    { path: model.order, dest: "WKS", plat: "2", obs: [o("SUW", "WKS", 2, M(2), T0), o("KAT", "WKS", 4, M(4), T0)] },
+    { path: rev, dest: "TUM", plat: "1", obs: [o("SUW", "TUM", 2, M(2), T0), o("TKW", "TUM", 4, M(4), T0)] },
+    { path: model.order, dest: "WKS", plat: "2", obs: [o("KAT", "WKS", 0, T0, T0), o("DIH", "WKS", 2, M(2), T0)] },
+    { path: rev, dest: "TUM", plat: "1", obs: [o("KAT", "TUM", 0, T0, T0), o("SUW", "TUM", 2, M(2), T0)] },
+  ]
+  trk.update({ fallback: fallback0, headwayOf: () => 408, boards: boards0 }, T0)
+  const shown0 = trk.frame(T0)
+  check(!shown0.some((r) => r.pos.phase !== "run" && r.pos.from === "KAT"), "no phantom stop-dot parked on an empty 啟德 platform")
+  check(!shown0.some((r) => r.dir === "DOWN" && (r.pos.from === "KAT" || r.pos.to === "KAT")), "no down marker clinging to 啟德 while its board reads 4 min")
+  check(shown0.some((r) => r.dir === "UP" && r.pos.to === "SUW"), "real up train heading to a board-confirmed 宋皇臺 is preserved")
+
+  // COAST_MS path: a train that really dwelled at 啟德 (board down=0), whose
+  // chain then drops out but the station is re-read FRESH as empty minutes later.
+  // The lingering coast must be cleared once the fresh board contradicts it.
+  const mkRealAtKAT = () => [{ path: model.order, dest: "WKS", plat: "2", obs: [o("KAT", "WKS", 0, T0, T0), o("DIH", "WKS", 2, M(2), T0)] }]
+  const boardKAT0 = [board("KAT", T0, [{ dest: "WKS", ttnt: 0 }]), board("DIH", T0, [{ dest: "WKS", ttnt: 2 }])]
+  const trk2 = createTracker(model)
+  trk2.update({ fallback: mkRealAtKAT(), headwayOf: () => 408, boards: boardKAT0 }, T0)
+  check(trk2.frame(T0).some((r) => r.dir === "DOWN" && r.pos.from === "KAT"), "real train dwelling at a 啟德 board that reads ttnt=0 is shown")
+  const T1 = T0 + 40_000
+  trk2.update({ fallback: [], headwayOf: () => 408, boards: [board("KAT", T1, [{ dest: "WKS", ttnt: 4 }]), board("DIH", T1, [{ dest: "WKS", ttnt: 6 }])] }, T1)
+  check(!trk2.frame(T1).some((r) => r.dir === "DOWN" && (r.pos.from === "KAT" || r.pos.to === "KAT")), "coasted-down ghost cleared once 啟德/鑽石山 are re-read as empty")
+
+  // Protection: the identical coast MUST survive when 啟德 is not polled at all
+  // this cycle (single missed-poll, no fresh board to contradict it).
+  const trk3 = createTracker(model)
+  trk3.update({ fallback: mkRealAtKAT(), headwayOf: () => 408, boards: boardKAT0 }, T0)
+  trk3.frame(T0)
+  trk3.update({ fallback: [], headwayOf: () => 408, boards: [] }, T1)
+  check(trk3.frame(T1).some((r) => r.dir === "DOWN"), "single missed-poll coast still shows the train when the platform was not polled")
+}
+
 /* ------------------------------------------- one train's arrival readout */
 
 // A full-line trip leaving at T0, placed by the model alone, then read out at
