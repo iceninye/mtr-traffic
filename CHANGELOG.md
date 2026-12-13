@@ -2,6 +2,32 @@
 
 所有重要改動都會記錄喺此檔。
 
+## [0.6.0] - 2026-12-13
+
+全面校準 27 站出口與周邊地標資料準確度、補充公開票價／輕鐵／港鐵接駁巴士與轉乘資訊，並加入日間／夜間主題開關、快速跳站、相鄰車站切換及介面可讀性升級（追蹤與折返演算法維持不變）。
+
+### 資料準確度修復
+- **跨站出口精準歸屬與大堂分叉過濾**（[tools/build_station_info.py](tools/build_station_info.py)、[data/tml-stations-info.json](data/tml-stations-info.json)）：
+  - 多站體轉乘站改按聚落內最近成員計距，收回美孚站 `A` 出口（`百老匯街`）；
+  - 結合 OSM `stop_area`／`station` 關係及共用綜合體字母邊界：柯士甸站嚴格只收 `A–F`（徹底剔除混入嘅香港西九龍高鐵站 `J、K1、K2、N` 等出口，並還原柯士甸站自身嘅 `A` 與 `F` 出口節點）；尖東站收齊共用行人隧道網 `J4、J5、L1、L3、L5、L6、N2、N3、N5`（同時阻擋尖沙咀站 `A–H、R` 滲入）；
+  - 自動剔除已有 `X1/X2…` 編號子出口時嘅地下大堂分叉單字母節點（清除柯士甸 `B`、何文田 `B`）；
+  - 移除過時 Overpass 鏡像，新增 IPv4 優先解析、官方 OSM API v0.6 分站 bbox 自動後備（連 `429` 退避重試）及地政總署圖磚重試，保留鑽石山新 `D` 出口與車公廟全套地標。
+- **地標全半角正規化、去重除噪與零空白回填**（[tools/build_station_info.py](tools/build_station_info.py)）：將全角英數轉為半角（如 `Ｋ１１` → `K11`、`Ｔｈｅ ＹＯＨＯ Ｈｕｂ` → `The YOHO Hub`），過濾本站同名「XX站」、理工大學柱號與泛稱噪音；密集出口群喺最近分配後若不足 3 筆地標，自動由 `250m`（後備 `400m`）地標池回填最多 5 筆最近地標，全線 **175 個有座標 OSM 出口全部配有地標（共 1,364 筆，0 空白）**。
+
+### 公開資料補充
+- **站對站公開票價與預計車程**（[data/tml-stations-info.json](data/tml-stations-info.json)、[assets/station-card.js](assets/station-card.js)、[assets/app.js](assets/app.js)）：整合 `opendata.mtr.com.hk` 公開 `mtr_lines_fares.csv` 全線 351 組對稱站對（覆蓋全部 702 個起訖組合），站卡新增「車程與車費」區塊，任選目的地即顯示站數、公開軌距公里數、運動學／實時模型預計分鐘，以及八達通（成人／學生・小童／樂悠咭 60+／長者・殘疾）與單程票（成人／特惠）票價。
+- **完整轉乘、輕鐵路綫與港鐵接駁巴士**（[assets/app.js](assets/app.js)、[assets/station-card.js](assets/station-card.js)、[tools/build_station_info.py](tools/build_station_info.py)）：主圖與站卡補齊新界西北 4 站（屯門、兆康、天水圍、元朗）**輕鐵**轉乘徽章與停靠路綫編號、5 站（含朗屏）**港鐵接駁巴士**可展開清單，以及柯士甸站往**高速鐵路（香港西九龍站）**與尖東站往**尖沙咀站**行人通道提示。資料檔體積維持 `202.3 KB`（gzip `34.3 KB`），低於 250 KB 上限。
+
+### 主題開關、可讀性與 UX／UI 升級
+- **日間／夜間主題開關（`#theme-toggle`）**（[index.html](index.html)、[assets/app.css](assets/app.css)、[assets/app.js](assets/app.js)、[assets/helpers.js](assets/helpers.js)）：首次造訪自動跟隨系統 `prefers-color-scheme`，點擊即時於日間淺色／夜間深色二態間切換並記憶於 `localStorage`（`mtr-traffic-theme`），配合 `<head>` 同步預載腳本防止首屏閃白，切換時即時重算 27 站膠囊對比色與瀏覽器 `theme-color`。
+- **頁首快速跳站（`#station-jump`）與站卡上一站／下一站切換**（[index.html](index.html)、[assets/app.js](assets/app.js)、[assets/station-card.js](assets/station-card.js)）：頁首一鍵跳至任一車站並平滑捲動高亮開卡；站卡頂欄下方新增 `‹ 上一站` / `XX / 27` / `下一站 ›` 導覽列（支援鍵盤 `ArrowLeft`／`ArrowRight`），跨站切換時保留已選車費目的地以便比較。
+- **版面與可讀性打磨**（[assets/app.css](assets/app.css)、[assets/app.js](assets/app.js)、[assets/station-card.js](assets/station-card.js)）：主圖轉乘徽章改用中文路綫名並按 WCAG 4.5:1 自動選墨色，加入站名至倒數欄微虛線導引線與懸停／開卡整列高亮；全頁倒數、班次分鐘、車費與距離統一套用 `tabular-nums` 等寬數字；地標加上類別標籤（`大廈／地點／街道／交通`），搜尋框支援 NFKC 全半角即時匹配。
+
+### 快取、測試與文件
+- **Service Worker 升至 `v12` 與版本 `0.6.0`**（[sw.js](sw.js)、[tools/validate_sw.mjs](tools/validate_sw.mjs)、[assets/app.js](assets/app.js)）。
+- **擴充靜態與模型驗證**（[tools/validate_data.mjs](tools/validate_data.mjs)、[tools/validate_model.mjs](tools/validate_model.mjs)）：新增 351 組票價對稱與上下限、輕鐵／接駁巴士、共用站體出口邊界、大堂分叉節點、零空白地標、全角字元清零、日／夜主題二態邏輯、NFKC 搜尋及 6 種轉乘徽章 WCAG 4.5:1 對比度斷言。
+- **文件同步**（[docs/APP.md](docs/APP.md)、[docs/DATA.md](docs/DATA.md)、[NOTICE.md](NOTICE.md)）：補錄公開資料集來源與新介面元件說明，全倉庫維持相對路徑。
+
 ## [0.5.2] - 2026-12-12
 
 修復石門實機同方向重複列車貼住入站，並升級車站卡頂欄為 70/25/5 真馬賽克＋深色站名 1px 對比描邊，以及「出 / EXIT」雙格出口指示牌。

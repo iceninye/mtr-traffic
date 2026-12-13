@@ -23,7 +23,7 @@ import {
   rgbToHsl,
   stationText,
 } from "./station-colors.js"
-import { sortByDue } from "./helpers.js"
+import { normalizeQuery, sortByDue } from "./helpers.js"
 
 // The two directions, in the order the diagram lists them.
 const DIRS = [
@@ -201,12 +201,58 @@ export function exitBadgeHtml(exitId, ariaLabel, escape = defaultEscape) {
   )
 }
 
-export function createStationCard({ host, strings, name, nameEn, interchange, escapeHtml }) {
+// Look up the symmetric public fare tuple between any two TML stations from
+// data/tml-stations-info.json's upper-triangle fares matrix.
+export function lookupFare(fares, fromCode, toCode) {
+  const order = fares?.order
+  if (!Array.isArray(order) || !fromCode || !toCode || fromCode === toCode) return null
+  const i = order.indexOf(fromCode)
+  const j = order.indexOf(toCode)
+  if (i < 0 || j < 0 || i === j) return null
+  const [lo, hi] = i < j ? [i, j] : [j, i]
+  const row = fares?.matrix?.[lo]?.[hi - lo - 1]
+  if (!Array.isArray(row) || row.length < 7) return null
+  return {
+    octAdult: row[0],
+    octChild: row[1],
+    octStudent: row[2],
+    octJoyYou: row[3],
+    octElderlyPwd: row[4],
+    singleAdult: row[5],
+    singleConcession: row[6],
+  }
+}
+
+export function adjacentStations(order, code) {
+  if (!Array.isArray(order)) return { prev: null, next: null, index: -1, total: 0 }
+  const index = order.indexOf(code)
+  if (index < 0) return { prev: null, next: null, index: -1, total: order.length }
+  return {
+    prev: index > 0 ? order[index - 1] : null,
+    next: index < order.length - 1 ? order[index + 1] : null,
+    index,
+    total: order.length,
+  }
+}
+
+export function defaultFareDest(order, code, preferred = null) {
+  if (!Array.isArray(order) || order.length < 2) return null
+  if (preferred && preferred !== code && order.includes(preferred)) return preferred
+  if (code === "TUM") return order.includes("WKS") ? "WKS" : order.at(-1)
+  if (code === "WKS") return order.includes("TUM") ? "TUM" : order[0]
+  if (code !== "HUH" && order.includes("HUH")) return "HUH"
+  return order.find((c) => c !== code) ?? null
+}
+
+export function createStationCard({ host, strings, name, nameEn, order, estimateTrip, interchange, escapeHtml }) {
   let openCode = null
   let returnFocus = null
   let openMeta = null
+  let openFares = null
+  let fareDest = null
 
   const s = () => strings()
+  const lineOrder = () => (typeof order === "function" ? order() : order ?? [])
 
   // Nearest first, and never more than the four trains the feed itself sends.
   function trainRows(list) {
@@ -227,6 +273,112 @@ export function createStationCard({ host, strings, name, nameEn, interchange, es
       const times = rows.map((row) => `<b>${escapeHtml(row.ttnt <= 0 ? t.due : t.cardMinutes(row.ttnt))}</b>`).join("")
       return `<p class="sc-dir" data-dir="${dir}">${head}${dest}${times}</p>`
     }).join("")
+  }
+
+  function navHtml(code) {
+    const t = s()
+    const { prev, next, index, total } = adjacentStations(lineOrder(), code)
+    if (index < 0 || total < 2) return ""
+    const prevBtn = prev
+      ? `<button type="button" class="sc-nav-btn sc-prev" data-go="${escapeHtml(prev)}" aria-label="${escapeHtml(t.cardPrevLabel(name(prev)))}">${escapeHtml(t.cardPrev(name(prev)))}</button>`
+      : `<button type="button" class="sc-nav-btn sc-prev" disabled aria-hidden="true">‹</button>`
+    const nextBtn = next
+      ? `<button type="button" class="sc-nav-btn sc-next" data-go="${escapeHtml(next)}" aria-label="${escapeHtml(t.cardNextLabel(name(next)))}">${escapeHtml(t.cardNext(name(next)))}</button>`
+      : `<button type="button" class="sc-nav-btn sc-next" disabled aria-hidden="true">›</button>`
+    const pos = `${String(index + 1).padStart(2, "0")} / ${String(total).padStart(2, "0")}`
+    return `<nav class="scard-nav" aria-label="${escapeHtml(t.cardNavLabel)}">${prevBtn}<span class="sc-nav-pos">${escapeHtml(pos)}</span>${nextBtn}</nav>`
+  }
+
+  function transitHtml(code, info) {
+    const t = s()
+    const lines = interchange[code] ?? []
+    const tags = lines
+      .map(([line, color]) => {
+        const tagInk = contrastRatio(color, "#ffffff") >= 4.5 ? "#ffffff" : "#16202c"
+        const full = t.lineNames?.[line] ? `${t.lineNames[line]} ${line}` : line
+        return `<span class="sc-tag" style="background:${escapeHtml(color)};color:${tagInk}">${escapeHtml(full)}</span>`
+      })
+      .join("")
+    const xferNote = t.xferNotes?.[code] ? `<span class="sc-xfer-note">（${escapeHtml(t.xferNotes[code])}）</span>` : ""
+    const lr = info?.lightRail ?? []
+    const bus = info?.mtrBus ?? []
+    if (!tags && !lr.length && !bus.length) return ""
+
+    const parts = []
+    if (tags) parts.push(`<p class="sc-xfer">${escapeHtml(t.cardInterchange)}${tags}${xferNote}</p>`)
+    if (lr.length) {
+      const pills = lr.map((r) => `<span class="sc-lr-pill">${escapeHtml(r)}</span>`).join("")
+      parts.push(`<p class="sc-lr"><span>${escapeHtml(t.cardLightRail)}</span>${pills}</p>`)
+    }
+    if (bus.length) {
+      const items = bus
+        .map((b) => `<li><span class="sc-bus-id">${escapeHtml(b.id)}</span><span>${escapeHtml(b.zh)}</span></li>`)
+        .join("")
+      parts.push(
+        `<details class="sc-bus"><summary><span>${escapeHtml(t.cardMtrBus)}</span><em>${escapeHtml(t.cardMtrBusCount(bus.length))}</em></summary><ul>${items}</ul></details>`,
+      )
+    }
+    return `<div class="sc-xfer-wrap">${parts.join("")}</div>`
+  }
+
+  function farePanelHtml(code, destCode) {
+    const t = s()
+    if (!destCode || destCode === code) return ""
+    const trip = typeof estimateTrip === "function" ? estimateTrip(code, destCode) : null
+    const fare = lookupFare(openFares, code, destCode)
+    const pills = []
+    if (trip) {
+      pills.push(
+        `<span class="sc-journey-pill">${escapeHtml(t.cardFareStops(trip.stops))}</span>`,
+        `<span class="sc-journey-pill">${escapeHtml(t.cardFareDist(trip.km))}</span>`,
+        `<span class="sc-journey-pill">${escapeHtml(t.cardFareTime(trip.minutes))}</span>`,
+      )
+    }
+    const journey = pills.length ? `<div class="sc-journey">${pills.join("")}</div>` : ""
+    if (!fare) return journey
+    const stdLabel = fare.octStudent === fare.octChild
+      ? `${t.cardFareOctopus} · ${t.cardFareStudent}／${t.cardFareChild}`
+      : `${t.cardFareOctopus} · ${t.cardFareStudent} / ${t.cardFareChild}`
+    const stdVal = fare.octStudent === fare.octChild
+      ? t.cardFareDollar(fare.octStudent)
+      : `${t.cardFareDollar(fare.octStudent)} / ${t.cardFareDollar(fare.octChild)}`
+    const cells = [
+      [`${t.cardFareOctopus} · ${t.cardFareAdult}`, t.cardFareDollar(fare.octAdult)],
+      [stdLabel, stdVal],
+      [t.cardFareJoyYou, t.cardFareDollar(fare.octJoyYou)],
+      [`${t.cardFareOctopus} · ${t.cardFareElderlyPwd}`, t.cardFareDollar(fare.octElderlyPwd)],
+      [`${t.cardFareSingle} · ${t.cardFareAdult}`, t.cardFareDollar(fare.singleAdult)],
+      [`${t.cardFareSingle} · ${t.cardFareConcession}`, t.cardFareDollar(fare.singleConcession)],
+    ]
+      .map(([label, val]) => `<div class="sc-fare-cell"><span>${escapeHtml(label)}</span><b>${escapeHtml(val)}</b></div>`)
+      .join("")
+    return `${journey}<div class="sc-fare-grid">${cells}</div>`
+  }
+
+  function fareSectionHtml(code) {
+    const t = s()
+    const list = lineOrder()
+    if (list.length < 2 || (!openFares && typeof estimateTrip !== "function")) return ""
+    const dest = defaultFareDest(list, code, fareDest)
+    if (!dest) return ""
+    fareDest = dest
+    const options = list
+      .filter((c) => c !== code)
+      .map((c) => {
+        const idx = String(list.indexOf(c) + 1).padStart(2, "0")
+        const sel = c === dest ? " selected" : ""
+        return `<option value="${escapeHtml(c)}"${sel}>${escapeHtml(`${idx} ${name(c)}`)}</option>`
+      })
+      .join("")
+    return (
+      `<section class="sc-fare">` +
+      `<div class="sc-fare-head"><h3>${escapeHtml(t.cardFareTitle)}</h3>` +
+      `<label class="sc-fare-pick"><span>${escapeHtml(t.cardFareTo)}</span>` +
+      `<select class="sc-fare-dest" aria-label="${escapeHtml(t.cardFareDestLabel)}">${options}</select></label></div>` +
+      `<div class="sc-fare-panel">${farePanelHtml(code, dest)}</div>` +
+      `<p class="sc-note">${escapeHtml(t.cardFareNote)}</p>` +
+      `</section>`
+    )
   }
 
   function facilitiesHtml(info) {
@@ -265,8 +417,10 @@ export function createStationCard({ host, strings, name, nameEn, interchange, es
     const t = s()
     if (exit.src !== "osm") return `<p class="sc-nolm">${escapeHtml(t.cardExitNoCoord)}</p>`
     const rows = (exit.landmarks ?? []).map((landmark) => {
+      const catText = t.cardLandmarkCat?.[landmark.c]
+      const cat = catText ? `<b class="sc-lm-cat">${escapeHtml(catText)}</b>` : ""
       const en = landmark.en ? `<i>${escapeHtml(landmark.en)}</i>` : ""
-      return `<li><span>${escapeHtml(landmark.n)}</span>${en}<em>${escapeHtml(t.cardDist(landmark.m))}</em></li>`
+      return `<li>${cat}<span>${escapeHtml(landmark.n)}</span>${en}<em>${escapeHtml(t.cardDist(landmark.m))}</em></li>`
     })
     if (!rows.length) return `<p class="sc-nolm">${escapeHtml(t.cardExitLandmarksNone)}</p>`
     return `<ul class="sc-landmarks">${rows.join("")}</ul>`
@@ -280,8 +434,11 @@ export function createStationCard({ host, strings, name, nameEn, interchange, es
       const panelId = `sc-lm-${index}`
       const label = exit.name && exit.name !== `${exit.id} 出口` ? `<span class="sc-exit-name">${escapeHtml(exit.name)}</span>` : ""
       const badge = exitBadgeHtml(exit.id, t.cardExitLabel(exit.id), escapeHtml)
+      const searchBlob = normalizeQuery(
+        `${exit.id} ${exit.name ?? ""} ${exit.nameEn ?? ""} ${(exit.landmarks ?? []).map((l) => `${l.n} ${l.en ?? ""}`).join(" ")}`,
+      )
       return (
-        `<li class="sc-exit-item" data-exit="${escapeHtml(exit.id)}" data-search="${escapeHtml(`${exit.id} ${exit.name ?? ""} ${exit.nameEn ?? ""} ${(exit.landmarks ?? []).map((l) => `${l.n} ${l.en ?? ""}`).join(" ")}`.toLowerCase())}">` +
+        `<li class="sc-exit-item" data-exit="${escapeHtml(exit.id)}" data-search="${escapeHtml(searchBlob)}">` +
         `<button type="button" class="sc-exit-head" aria-expanded="false" aria-controls="${panelId}">` +
         `${badge}${label}${badgesHtml(exit.accessible)}</button>` +
         `<div class="sc-exit-panel" id="${panelId}" hidden>${landmarksHtml(exit)}</div>` +
@@ -336,6 +493,7 @@ export function createStationCard({ host, strings, name, nameEn, interchange, es
     const parts = []
     if (lands) parts.push(`${escapeHtml(t.cardSourceLandsd)}（${escapeHtml(lands)}）`)
     if (osm) parts.push(`${escapeHtml(t.cardSourceOsm)}（${escapeHtml(osm)}）`)
+    if (openFares && t.cardSourceOpenData) parts.push(escapeHtml(t.cardSourceOpenData))
     if (!parts.length) return ""
     return `<p class="sc-src">${parts.join(" · ")}</p>`
   }
@@ -345,14 +503,6 @@ export function createStationCard({ host, strings, name, nameEn, interchange, es
     const colors = STATION_COLORS[code] ?? { bg: "#f7fbff", fg: "#16202c" }
     const ink = stationText(code)
     const palette = mosaicPalette(code)
-    // The line colour comes from the public system map; the ink on it is
-    // chosen so the code stays readable whichever colour it is painted on.
-    const tags = (interchange[code] ?? [])
-      .map(([line, color]) => {
-        const tagInk = contrastRatio(color, "#ffffff") >= 4.5 ? "#ffffff" : "#16202c"
-        return `<span class="sc-tag" style="background:${escapeHtml(color)};color:${tagInk}">${escapeHtml(line)}</span>`
-      })
-      .join("")
     host.style.setProperty("--sc-bg", colors.bg)
     host.style.setProperty("--sc-fg", ink)
     host.style.setProperty("--sc-mosaic", mosaicDataUri(code))
@@ -361,9 +511,11 @@ export function createStationCard({ host, strings, name, nameEn, interchange, es
       `<div class="scard-names"><b id="scard-title">${escapeHtml(name(code))}</b><span>${escapeHtml(nameEn(code))}</span></div>` +
       `<button type="button" class="btn sc-close" aria-label="${escapeHtml(t.cardClose)}">×</button>` +
       `</div>` +
+      navHtml(code) +
       `<div class="scard-body">` +
-      (tags ? `<p class="sc-xfer">${escapeHtml(t.cardInterchange)}${tags}</p>` : "") +
+      transitHtml(code, info) +
       `<section class="sc-trains"><h3>${escapeHtml(t.cardTrainsTitle)}</h3><div class="scard-trains"></div></section>` +
+      fareSectionHtml(code) +
       `<section class="sc-exits"><h3>${escapeHtml(t.cardExitsTitle)}</h3>${exitsHtml(info)}</section>` +
       `<section class="sc-fac"><h3>${escapeHtml(t.cardFacilities)}</h3>${facilitiesHtml(info)}</section>` +
       documentsHtml(info) +
@@ -384,11 +536,18 @@ export function createStationCard({ host, strings, name, nameEn, interchange, es
     }
   }
 
+  function setDestination(destCode) {
+    if (!openCode || !destCode || destCode === openCode) return
+    fareDest = destCode
+    const panel = host.querySelector(".sc-fare-panel")
+    if (panel) panel.innerHTML = farePanelHtml(openCode, destCode)
+  }
+
   // Typing filters the exit list without rebuilding it: rows are shown or
   // hidden, and an exit whose landmark matched is opened.
   function applyFilter(value) {
     const t = s()
-    const needle = String(value ?? "").trim().toLowerCase()
+    const needle = normalizeQuery(value)
     const items = [...host.querySelectorAll(".sc-exit-item")]
     let shown = 0
     for (const item of items) {
@@ -422,20 +581,23 @@ export function createStationCard({ host, strings, name, nameEn, interchange, es
   }
 
   function open(code, payload = {}) {
-    if (openCode === null) returnFocus = document.activeElement
+    const wasClosed = openCode === null
+    if (wasClosed) returnFocus = document.activeElement
     openCode = code
     openMeta = payload.meta ?? null
+    openFares = payload.fares ?? null
     host.hidden = false
     host.dataset.code = code
     host.innerHTML = shell(code, payload.info ?? null)
     update(payload)
-    host.querySelector(".sc-close")?.focus()
+    if (wasClosed) host.querySelector(".sc-close")?.focus()
   }
 
   function close() {
     if (openCode === null) return false
     openCode = null
     openMeta = null
+    openFares = null
     host.hidden = true
     host.replaceChildren()
     delete host.dataset.code
@@ -448,5 +610,15 @@ export function createStationCard({ host, strings, name, nameEn, interchange, es
     return true
   }
 
-  return { isOpen: () => openCode !== null, code: () => openCode, open, update, close, applyFilter, toggleExit }
+  return {
+    isOpen: () => openCode !== null,
+    code: () => openCode,
+    adjacent: () => adjacentStations(lineOrder(), openCode),
+    open,
+    update,
+    close,
+    setDestination,
+    applyFilter,
+    toggleExit,
+  }
 }

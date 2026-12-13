@@ -19,8 +19,27 @@ export function sortByDue(list) {
   return [...(list ?? [])].sort((a, b) => (a.dueAt ?? Infinity) - (b.dueAt ?? Infinity))
 }
 
+export const THEME_KEY = "mtr-traffic-theme"
+
 export function prefersDarkMode(matchMedia) {
   return Boolean(matchMedia?.("(prefers-color-scheme: dark)").matches)
+}
+
+// 2-state Day / Night theme resolution: explicit "light" or "dark" user choice
+// wins; otherwise follow the OS prefers-color-scheme on first visit.
+export function resolveTheme(savedPref, systemDark) {
+  if (savedPref === "light" || savedPref === "dark") return savedPref
+  return systemDark ? "dark" : "light"
+}
+
+export function nextTheme(currentEffective) {
+  return currentEffective === "dark" ? "light" : "dark"
+}
+
+// Normalize search queries and indexed exit/landmark text so full-width and
+// half-width forms (e.g. "Ｋ１１" vs "K11") always match each other.
+export function normalizeQuery(value) {
+  return String(value ?? "").normalize("NFKC").trim().toLowerCase()
 }
 
 export function escapeHtml(value) {
