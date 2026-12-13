@@ -125,16 +125,69 @@ for (const code of infoCodes) {
       check(!/^[A-Z0-9]{1,4}$/.test(landmark.n), `station info ${code} exit ${exit.id} landmark ${landmark.n} looks like a facility code, not a name`)
     }
     check(!/&#|&[a-z]+;/i.test(`${exit.name} ${exit.nameEn ?? ""}`), `station info ${code} exit ${exit.id} still carries an HTML entity`)
+    check(!/[０-９Ａ-Ｚａ-ｚ]/.test(`${exit.name} ${exit.nameEn ?? ""}`), `station info ${code} exit ${exit.id} carries unnormalized full-width ASCII`)
+    for (const landmark of exit.landmarks ?? []) {
+      check(!/[０-９Ａ-Ｚａ-ｚ]/.test(`${landmark.n} ${landmark.en ?? ""}`), `station info ${code} exit ${exit.id} landmark ${landmark.n} carries unnormalized full-width ASCII`)
+      check(landmark.n !== `${network.stations[code].tc}站`, `station info ${code} exit ${exit.id} repeats self station name ${landmark.n}`)
+    }
+  }
+  // Concourse split guard: no station may carry both bare X and numbered X1/X2.
+  const splitLetters = new Set([...exitIds].filter((id) => id.length > 1 && /^\d+$/.test(id.slice(1))).map((id) => id[0]))
+  for (const id of exitIds) {
+    if (id.length === 1) check(!splitLetters.has(id), `station info ${code} lists bare concourse node ${id} alongside ${id}1+`)
+  }
+
+  // Light Rail & MTR Feeder Bus open data arrays.
+  check(Array.isArray(station.lightRail) && station.lightRail.every((r) => typeof r === "string" && /^[0-9]{3}[A-Z]?$/.test(r)), `station info ${code} lightRail must be route code strings`)
+  check(
+    Array.isArray(station.mtrBus) &&
+      station.mtrBus.every((b) => typeof b?.id === "string" && b.id.length > 0 && typeof b?.zh === "string" && b.zh.length > 0 && typeof b?.en === "string" && b.en.length > 0),
+    `station info ${code} mtrBus entries need id, zh and en`,
+  )
+}
+
+// Regression guards for known shared complexes & NWNT interchanges.
+const exitSet = (code) => new Set((info.stations[code]?.exits ?? []).map((e) => e.id))
+check(exitSet("MEF").has("A"), "MEF (Mei Foo) must include Exit A")
+check(exitSet("AUS").has("A") && exitSet("AUS").has("F") && ![...exitSet("AUS")].some((id) => /^[G-N]/.test(id)) && !exitSet("AUS").has("B"), "AUS (Austin) must keep A-F only without HSR G-N or bare B")
+check(!exitSet("HOM").has("B") && exitSet("HOM").has("B1"), "HOM (Ho Man Tin) must not list bare concourse B")
+for (const id of ["J4", "L1", "L3", "L5", "L6", "N2", "N5"]) {
+  check(exitSet("ETS").has(id), `ETS (East Tsim Sha Tsui) must include subway Exit ${id}`)
+}
+check(![...exitSet("ETS")].some((id) => /^[A-HR]/.test(id)), "ETS must not leak TST A-H/R exits")
+for (const code of ["TUM", "SIH", "TIS", "YUL"]) {
+  check((info.stations[code]?.lightRail ?? []).length >= 3, `${code} must list its Light Rail interchange routes`)
+}
+for (const code of ["TUM", "SIH", "TIS", "LOP", "YUL"]) {
+  check((info.stations[code]?.mtrBus ?? []).length >= 1, `${code} must list its MTR Feeder Bus routes`)
+}
+
+// Official station-to-station fares (all 351 unordered pairs across 27 stations).
+check(Array.isArray(info.fares?.order) && info.fares.order.join() === down.stations.join(), "info.fares.order must match TML-DT 27-station order")
+check(Array.isArray(info.fares?.fields) && info.fares.fields.length === 7, "info.fares.fields must declare the 7 fare columns")
+check(Array.isArray(info.fares?.matrix) && info.fares.matrix.length === 27, "info.fares.matrix must have 27 rows")
+let farePairs = 0
+for (let i = 0; i < 27; i += 1) {
+  const row = info.fares?.matrix?.[i] ?? []
+  check(row.length === 26 - i, `info.fares.matrix[${i}] has ${row.length} entries, expected ${26 - i}`)
+  for (const vals of row) {
+    farePairs += 1
+    check(Array.isArray(vals) && vals.length === 7 && vals.every((v) => Number.isFinite(v) && v > 0 && v < 100), `invalid fare tuple at row ${i}`)
+    const [octAdt, octChild, octStd, octJoy, octEld, sglAdt, sglCon] = vals
+    check(octAdt >= octChild && octAdt >= octStd && octAdt >= octJoy && octAdt >= octEld && sglAdt >= sglCon, `adult fare must not be lower than concession at row ${i}`)
   }
 }
+check(farePairs === 351, `expected 351 TML fare pairs, got ${farePairs}`)
 
 // Totals: a silent half-fetch must not pass.
 const allExits = infoCodes.flatMap((code) => info.stations[code].exits ?? [])
 const withCoords = allExits.filter((exit) => exit.src === "osm").length
 const allLandmarks = allExits.flatMap((exit) => exit.landmarks ?? [])
+const zeroLandmarkOsmExits = allExits.filter((exit) => exit.src === "osm" && (exit.landmarks ?? []).length === 0).length
 check(allExits.length >= 150, `only ${allExits.length} exits in total, expected at least 150`)
 check(withCoords >= 150, `only ${withCoords} exits carry coordinates, expected at least 150`)
-check(allLandmarks.length >= 800, `only ${allLandmarks.length} landmarks in total, expected at least 800`)
+check(allLandmarks.length >= 900, `only ${allLandmarks.length} landmarks in total, expected at least 900`)
+check(zeroLandmarkOsmExits === 0, `${zeroLandmarkOsmExits} coordinate-bearing OSM exits still have 0 landmarks`)
 check(allExits.every((exit) => (exit.landmarks ?? []).length <= 15), "an exit lists more than 15 landmarks")
 const bytes = readFileSync(join(root, "data/tml-stations-info.json")).length
 check(bytes <= 250_000, `data/tml-stations-info.json is ${bytes} bytes, over the 250 KB ceiling`)
@@ -145,4 +198,4 @@ check(
 )
 
 if (failed) process.exit(1)
-console.log(`✓ data ok: ${codes.length} stations, ${total.toFixed(2)} km, station info ${infoCodes.length} stations / ${infoCodes.reduce((n, code) => n + info.stations[code].facilities.length, 0)} facilities / ${allExits.length} exits (${withCoords} with coordinates) / ${allLandmarks.length} landmarks (${bytes} bytes, snapshot ${info.meta.snapshot})`)
+console.log(`✓ data ok: ${codes.length} stations, ${total.toFixed(2)} km, station info ${infoCodes.length} stations / ${infoCodes.reduce((n, code) => n + info.stations[code].facilities.length, 0)} facilities / ${allExits.length} exits (${withCoords} with coordinates) / ${allLandmarks.length} landmarks / ${farePairs} fare pairs (${bytes} bytes, snapshot ${info.meta.snapshot})`)

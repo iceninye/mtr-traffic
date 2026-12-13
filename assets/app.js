@@ -17,9 +17,9 @@ import { createModel, measuredHeadways } from "../lib/tml-model.js"
 import { createEdgeTracker, createTracker } from "../lib/tml-motion.js"
 import { createProxyFetch } from "../lib/mtr-proxy.js"
 import { STRINGS } from "./strings.js"
-import { escapeHtml, prefersDarkMode, readPref, sortByDue, writePref } from "./helpers.js"
+import { THEME_KEY, escapeHtml, nextTheme, prefersDarkMode, readPref, resolveTheme, sortByDue, writePref } from "./helpers.js"
 import { ownReadings } from "./own-readings.js"
-import { STATION_COLORS, capsuleColor } from "./station-colors.js"
+import { STATION_COLORS, capsuleColor, contrastRatio } from "./station-colors.js"
 import { createStationCard } from "./station-card.js"
 import { createWeather } from "./weather.js"
 import { buildSchedule, passedCount, hhmm } from "./train-schedule.js"
@@ -63,19 +63,41 @@ const GAP_SHOW_SEC = 60
 const PICK_GONE_MS = 8_000
 // Displayed headway (rounded to 1 decimal) at or under 4.0 min is busy.
 const BUSY_HEADWAY_MIN = 4.0
-const BUILD = { version: "0.5.2", commit: "dev" }
+const BUILD = { version: "0.6.0", commit: "dev" }
 
 const COLORS = { UP: "var(--up)", DOWN: "var(--down)" }
 
-// Interchanges, coloured as on the public MTR system map.
+// Interchanges, coloured as on the public MTR system map (including NWNT
+// Light Rail interchanges and Austin's pedestrian link to HK West Kowloon HSR).
 const INTERCHANGE = {
+  TUM: [["LR", "#D3A809"]],
+  SIH: [["LR", "#D3A809"]],
+  TIS: [["LR", "#D3A809"]],
+  YUL: [["LR", "#D3A809"]],
   MEF: [["TWL", "#E2231A"]],
   NAC: [["TCL", "#F7943E"]],
+  AUS: [["HSR", "#9D968D"]],
   ETS: [["TWL", "#E2231A"]],
   HUH: [["EAL", "#5EB6E4"]],
   HOM: [["KTL", "#00AB4E"]],
   DIH: [["KTL", "#00AB4E"]],
   TAW: [["EAL", "#5EB6E4"]],
+}
+const DIAGRAM_LINE_SHORT = {
+  LR: "輕鐵",
+  TWL: "荃灣綫",
+  TCL: "東涌綫",
+  HSR: "高鐵",
+  EAL: "東鐵綫",
+  KTL: "觀塘綫",
+}
+const THEME_ICONS = {
+  light:
+    '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' +
+    '<circle cx="12" cy="12" r="4.5"/><path d="M12 2v2.5M12 19.5V22M4.93 4.93l1.77 1.77M17.3 17.3l1.77 1.77M2 12h2.5M19.5 12H22M4.93 19.07l1.77-1.77M17.3 6.7l1.77-1.77"/></svg>',
+  dark:
+    '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' +
+    '<path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>',
 }
 const TUNNEL = { from: "KSR", to: "TWW", name: "大欖隧道" }
 
@@ -86,6 +108,11 @@ const els = {
   pulse: document.getElementById("pulse"),
   statusText: document.getElementById("status-text"),
   statusCounts: document.getElementById("status-counts"),
+  stationJump: document.getElementById("station-jump"),
+  themeToggle: document.getElementById("theme-toggle"),
+  themeIcon: document.getElementById("theme-icon"),
+  themeLabel: document.getElementById("theme-label"),
+  themeMeta: document.querySelector('meta[name="theme-color"]'),
   period: document.getElementById("period"),
   periodText: document.getElementById("period-text"),
   pickBar: document.getElementById("pick-bar"),
@@ -126,6 +153,7 @@ let stationY = new Map()
 let trainNodes = new Map()
 let card = null
 let weather = null
+let flashTimer = 0
 // Station code -> [up, down] 短程車 tag nodes, rebuilt with the diagram.
 let shortTags = new Map()
 // data/tml-stations-info.json, fetched the first time a station is tapped.
@@ -134,9 +162,65 @@ let stationsInfoPromise = null
 
 const t = () => STRINGS[LANG]
 
+function effectiveTheme() {
+  const sysDark = prefersDarkMode(typeof matchMedia === "function" ? matchMedia : null)
+  return resolveTheme(readPref(THEME_KEY), sysDark)
+}
+
+function applyTheme(mode = effectiveTheme()) {
+  const s = t()
+  document.documentElement.dataset.theme = mode
+  els.themeMeta?.setAttribute("content", mode === "dark" ? "#070b14" : "#f4f6f9")
+  if (els.themeToggle) {
+    const isLight = mode === "light"
+    const action = isLight ? s.themeToNight : s.themeToDay
+    els.themeToggle.dataset.theme = mode
+    els.themeToggle.setAttribute("aria-label", action)
+    els.themeToggle.setAttribute("title", action)
+    els.themeToggle.setAttribute("aria-pressed", String(isLight))
+    if (els.themeIcon) els.themeIcon.innerHTML = THEME_ICONS[mode]
+    if (els.themeLabel) els.themeLabel.textContent = isLight ? s.themeDay : s.themeNight
+  }
+}
+
+function populateStationJump() {
+  if (!els.stationJump || !network) return
+  const s = t()
+  els.stationJump.setAttribute("aria-label", s.jumpLabel)
+  const opts = [`<option value="">${escapeHtml(s.jumpPlaceholder)}</option>`]
+  order.forEach((code, index) => {
+    const num = String(index + 1).padStart(2, "0")
+    opts.push(`<option value="${escapeHtml(code)}">${escapeHtml(`${num} ${network.name(code, LANG)}`)}</option>`)
+  })
+  els.stationJump.innerHTML = opts.join("")
+}
+
+function syncOpenRow(activeCode) {
+  for (const row of els.svg.querySelectorAll(".dg-row")) {
+    row.dataset.open = activeCode && row.dataset.code === activeCode ? "1" : "0"
+  }
+  if (els.stationJump) els.stationJump.value = activeCode || ""
+}
+
+function estimateTrip(fromCode, toCode) {
+  if (!model || !fromCode || !toCode || fromCode === toCode) return null
+  const i = order.indexOf(fromCode)
+  const j = order.indexOf(toCode)
+  if (i < 0 || j < 0 || i === j) return null
+  const path = i < j ? order.slice(i, j + 1) : order.slice(j, i + 1).reverse()
+  const secs = model.cumArrival(path).at(-1) ?? 0
+  const distKm = Math.abs((model.km(toCode) ?? 0) - (model.km(fromCode) ?? 0))
+  return {
+    stops: Math.abs(j - i),
+    km: distKm,
+    minutes: Math.max(1, Math.round(secs / 60)),
+  }
+}
+
 /* ------------------------------------------------------------------ data */
 
 async function boot() {
+  applyTheme()
   const [netJson, track, config] = await Promise.all([
     fetchJson("data/tml-network.json"),
     fetchJson("data/tml-track.json").catch(() => null),
@@ -161,12 +245,15 @@ async function boot() {
   feed = makeFeed()
 
   applyStrings()
+  populateStationJump()
   buildDiagram()
   card = createStationCard({
     host: els.stationCard,
     strings: t,
     name: (code) => network.name(code, LANG),
     nameEn: (code) => network.name(code, "en"),
+    order: () => order,
+    estimateTrip,
     interchange: INTERCHANGE,
     escapeHtml,
   })
@@ -219,6 +306,7 @@ function cardPayload(code) {
   return {
     info: stationsInfo?.stations?.[code] ?? null,
     meta: stationsInfo?.meta ?? null,
+    fares: stationsInfo?.fares ?? null,
     // The card lists every train the board sends (up to 4), not the two the
     // right-hand columns print.
     up: boardTrains(board, "UP"),
@@ -227,13 +315,29 @@ function cardPayload(code) {
 }
 
 async function openStationCard(code) {
-  if (!card) return
+  if (!card || !code) return
+  syncOpenRow(code)
   card.open(code, cardPayload(code))
   if (stationsInfo === null) {
     stationsInfo = await loadStationsInfo()
     // The card may have been closed, or another station opened, meanwhile.
     if (card.isOpen() && card.code() === code) card.open(code, cardPayload(code))
   }
+}
+
+function jumpToStation(code, { scroll = true, flash = true } = {}) {
+  if (!code) return
+  const row = els.svg.querySelector(`.dg-row[data-code="${CSS.escape(code)}"]`)
+  if (row && scroll) row.scrollIntoView({ behavior: "smooth", block: "center" })
+  if (row && flash) {
+    clearTimeout(flashTimer)
+    for (const r of els.svg.querySelectorAll(".dg-row[data-flash='1']")) delete r.dataset.flash
+    row.dataset.flash = "1"
+    flashTimer = setTimeout(() => {
+      delete row.dataset.flash
+    }, 1200)
+  }
+  openStationCard(code)
 }
 
 // One refresh chain, never overlapping. After a failure it retries sooner
@@ -502,7 +606,7 @@ function yForKm(km) {
 // after the rows are built and again when the system flips theme, since the
 // adjustment depends on the page background rather than on layout.
 function applyStationColors() {
-  const dark = prefersDarkMode(typeof matchMedia === "function" ? matchMedia : null)
+  const dark = effectiveTheme() === "dark"
   for (const group of els.svg.querySelectorAll(".dg-row")) {
     const color = STATION_COLORS[group.dataset.code]
     if (color) group.style.setProperty("--sc", capsuleColor(color.bg, dark))
@@ -578,7 +682,7 @@ function buildDiagram() {
       role: "button",
       "aria-label": s.cardRowLabel(network.name(code, LANG), network.name(code, "en")),
     })
-    group.append(make("rect", { x: 0, y: y - 22, width, height: 44, class: "dg-row-bg" }))
+    group.append(make("rect", { x: 0, y: y - 22, width, height: 44, rx: 8, class: "dg-row-bg" }))
     // Station: one capsule across both tracks, like a platform.
     group.append(make("rect", { x: TRACK_UP_X - 9, y: y - 7, width: TRACK_DN_X - TRACK_UP_X + 18, height: 14, rx: 7, class: "dg-station" }))
     const primary = network.name(code, LANG)
@@ -587,16 +691,25 @@ function buildDiagram() {
       make("text", { x: NAME_X, y: y - 5, class: "dg-name" }, primary),
       make("text", { x: NAME_X, y: y + 11, class: "dg-name-2" }, secondary),
     )
-    // Interchange tags sit beside the Chinese name, which is always short.
-    const tagX = NAME_X + approxWidth(primary, 15.5) + 6
+    // Interchange tags sit beside the Chinese name, with contrast-checked ink.
+    let tagCursor = NAME_X + approxWidth(primary, 15.5) + 6
     const tagY = y - 5
-    ;(INTERCHANGE[code] ?? []).forEach(([line, color], k) => {
-      const x = tagX + k * 34
+    ;(INTERCHANGE[code] ?? []).forEach(([line, color]) => {
+      const label = DIAGRAM_LINE_SHORT[line] ?? line
+      const pillW = [...label].length <= 2 ? 28 : 38
+      const tagInk = contrastRatio(color, "#ffffff") >= 4.5 ? "#ffffff" : "#16202c"
       group.append(
-        make("rect", { x, y: tagY - 7.5, width: 30, height: 15, rx: 4, fill: color, class: "dg-xfer" }),
-        make("text", { x: x + 15, y: tagY + 0.5, class: "dg-xfer-text" }, line),
+        make("rect", { x: tagCursor, y: tagY - 7.5, width: pillW, height: 15, rx: 4, fill: color, class: "dg-xfer" }),
+        make("text", { x: tagCursor + pillW / 2, y: tagY + 0.5, fill: tagInk, class: "dg-xfer-text" }, label),
       )
+      tagCursor += pillW + 4
     })
+    // Subtle dotted leader linking the station name to its countdown cells.
+    const guideStart = Math.max(tagCursor + 6, NAME_X + Math.min(115, secondary.length * 6.2) + 8)
+    const guideEnd = upColX - 8
+    if (guideEnd - guideStart >= 18) {
+      group.append(make("line", { x1: guideStart, y1: y, x2: guideEnd, y2: y, class: "dg-row-guide" }))
+    }
     group.append(
       make("text", { x: upColX + COL_W / 2, y: y + 1, class: "dg-ttnt" }),
       make("text", { x: dnColX + COL_W / 2, y: y + 1, class: "dg-ttnt" }),
@@ -624,6 +737,7 @@ function buildDiagram() {
   }
   trainNodes = new Map()
   applyStationColors()
+  syncOpenRow(card?.code() ?? null)
   render()
 }
 
@@ -1021,15 +1135,27 @@ function wireControls() {
   })
   window.addEventListener("online", () => refresh(false))
   // The capsule fills are derived from the page background, so a system theme
-  // flip needs the 27 values recomputed. Only the custom properties change:
-  // rebuilding the diagram would throw away the painted train nodes for nothing.
+  // flip (when no manual preference is saved) or a Day/Night button tap
+  // recomputes the 27 values without throwing away painted train nodes.
   if (typeof matchMedia === "function") {
     const scheme = matchMedia("(prefers-color-scheme: dark)")
     scheme.addEventListener?.("change", () => {
+      applyTheme()
       applyStationColors()
       render()
     })
   }
+  els.themeToggle?.addEventListener("click", () => {
+    const next = nextTheme(effectiveTheme())
+    writePref(THEME_KEY, next)
+    applyTheme(next)
+    applyStationColors()
+    render()
+  })
+  els.stationJump?.addEventListener("change", (event) => {
+    const code = event.target.value
+    if (code) jumpToStation(code, { scroll: true, flash: true })
+  })
   // One delegated listener covers every chip and station row, including the
   // ones drawn later: tapping the same train again, tapping empty diagram
   // space, or Escape all leave the selection. A station row opens its card
@@ -1050,10 +1176,21 @@ function wireControls() {
   els.stationCard.addEventListener("click", (event) => {
     if (event.target.closest(".sc-close")) {
       card?.close()
+      syncOpenRow(null)
+      return
+    }
+    const navBtn = event.target.closest(".sc-nav-btn[data-go]")
+    if (navBtn?.dataset.go) {
+      jumpToStation(navBtn.dataset.go, { scroll: true, flash: true })
       return
     }
     const head = event.target.closest(".sc-exit-head")
     if (head) card?.toggleExit(head)
+  })
+  els.stationCard.addEventListener("change", (event) => {
+    if (event.target.classList.contains("sc-fare-dest")) {
+      card?.setDestination(event.target.value)
+    }
   })
   els.stationCard.addEventListener("input", (event) => {
     if (event.target.classList.contains("sc-filter")) card?.applyFilter(event.target.value)
@@ -1064,11 +1201,24 @@ function wireControls() {
   document.addEventListener("keydown", (event) => {
     if (event.key === "Escape") {
       // The card is the topmost thing on screen, so it closes first.
-      if (card?.close()) return
+      if (card?.close()) {
+        syncOpenRow(null)
+        return
+      }
       clearPick(false)
       return
     }
     const active = document.activeElement
+    const inField = active && /^(?:INPUT|SELECT|TEXTAREA)$/.test(active.tagName)
+    if (!inField && card?.isOpen() && (event.key === "ArrowLeft" || event.key === "ArrowRight")) {
+      const adj = card.adjacent()
+      const target = event.key === "ArrowLeft" ? adj.prev : adj.next
+      if (target) {
+        event.preventDefault()
+        jumpToStation(target, { scroll: true, flash: true })
+      }
+      return
+    }
     const chip = active?.closest?.(".dg-train")
     if (chip && (event.key === "Enter" || event.key === " ")) {
       event.preventDefault()
