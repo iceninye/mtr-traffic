@@ -26,26 +26,33 @@
 
 ## 4. `data/tml-stations-info.json`
 
-由 [tools/build_station_info.py](../tools/build_station_info.py) 從 data.gov.hk 公開資料集（見 NOTICE 第 6 節）生成，供車站卡使用：
+由 [tools/build_station_info.py](../tools/build_station_info.py) 從 data.gov.hk 公開資料集、OpenStreetMap 及地政總署公開標籤 API（見 NOTICE 第 6、7 節）生成，供車站卡使用：
 
-- `meta.version`：資料格式版本（目前 `1`）。
-- `meta.snapshot`：來源 CSV 伺服器回報嘅 `Last-Modified` 日期（`2023-06-24`），站卡會照實顯示。
-- `meta.sources`：三個原始 CSV 與資料集頁面。
-- `meta.attribution`：為 v0.5.0 預留（地政總署／OSM 署名），v0.4.0 為空物件。
+- `meta.version`：資料格式版本（`2`）。
+- `meta.snapshot`：無障礙來源 CSV 伺服器回報嘅 `Last-Modified` 日期（`2023-06-24`），另有 `faresSnapshot`、`transitSnapshot`、`osmSnapshot`、`landsdSnapshot` 與 `builtAt`。
+- `meta.sources`：原始公開 CSV（無障礙、票價 `mtr_lines_fares.csv`、輕鐵 `light_rail_routes_and_stops.csv`、港鐵接駁巴士 `mtr_bus_routes.csv`）、OSM 與地政總署端點。
+- `meta.attribution`：地政總署與 OpenStreetMap 規定署名。
+- `fares`：全線 27 站共 **351 組無序站對**（對稱覆蓋全部 702 個起訖組合）嘅上三角公開票價矩陣：
+  - `order`：`TML-DT` 27 站順序（`TUM` 至 `WKS`）。
+  - `fields`：`["octAdult", "octChild", "octStudent", "octJoyYou", "octElderlyPwd", "singleAdult", "singleConcession"]`。
+  - `matrix[i][j - i - 1]`（`0 <= i < j < 27`）：對應 7 項港幣票價數值。
 - `stations[code]`：
   - `id`：港鐵公開檔案入面嘅車站編號（例：`DIH` = `11`）。
   - `links`：`layoutZh`／`mapZh`／`layoutEn`／`mapEn`（已核實可用嘅港鐵公開 PDF）、`services`（港鐵服務及設施頁）、`data`（資料集頁）。
-  - `facilities[]`：只收 `Value = Y` 嘅無障礙項目，每項 `k`（項目代碼，容許 `VIn1`／`HIn1` 形式）、`g`（分類 `AJ`／`MJ`／`HJ`／`VJ`）、`zh`（中文名，已還原 HTML entity）、`cat`（分類名）、`exitsZh`（港鐵原文出口說明，冇則為 `null`）。
-  - `exits[]`：**v0.5.0 預留**，v0.4.0 固定為空陣列。
+  - `facilities[]`：只收 `Value = Y` 嘅無障礙項目，每項 `k`、`g`（`AJ`／`MJ`／`HJ`／`VJ`）、`zh`、`cat`、`exitsZh`。
+  - `paidAreaLift`（布林）：付費區升降機（`AJ8`）。
+  - `lightRail[]`：由 `light_rail_routes_and_stops.csv` 抽取與該站同名輕鐵站停靠之路綫編號（`TUM`、`SIH`、`TIS`、`YUL`）。
+  - `mtrBus[]`：由 `mtr_bus_routes.csv` 抽取路綫名稱列明該站之港鐵接駁巴士（`{ id, zh, en }`，涵蓋 `TUM`、`SIH`、`TIS`、`LOP`、`YUL`）。
+  - `exits[]`：車站出口與周邊地標。
 
-### `exits` 介面契約（v0.5.0 已落實）
+### `exits` 介面契約（v0.5.0 落實，v0.6.0 精準化）
 
 `exits[]` 只准**新增**欄位，唔准改既有欄位語意；未知值用 `null` 或省略，唔好用空字串佔位。
 
 ```jsonc
 {
   "id": "A2",                      // 出口代號（大寫字母 + 可選數字）
-  "name": "A2 出口",               // 顯示名（繁體中文；OSM 有名就用 OSM 名）
+  "name": "A2 出口",               // 顯示名（繁體中文；OSM 有名就用 OSM 名，全角 ASCII 正規化為半角）
   "nameEn": "Exit A2",             // 可缺
   "lat": 22.3398,                  // 座標只可來自 OSM 出口節點
   "lng": 114.2018,                 // （data.gov.hk 同地政總署皆無出口座標）
@@ -57,10 +64,10 @@
 ```
 
 - `src: "mtr-bf"`：港鐵公開資料列出該出口代號，但 OSM 冇對應節點 → `lat`／`lng`／`osmId` 一律 `null`，**唔會估座標**（紅磡 B1、B2、C1、C2、C3 屬此類）。
+- **跨站與分叉精準歸屬（v0.6.0）**：建置腳本除 Overpass 外支援官方 OSM API v0.6 分站 bbox 後備；以多建築成員最短距離匹配轉乘大站（收回美孚 `A` 出口），讀取 OSM `stop_area`／`station` 關係排除外站節點並強制共用站體字母邊界（柯士甸只收 `A–F` 剔除高鐵站 `G–N`，尖東收齊共用隧道網 `J/K/L/M/N/P`），同時自動剔除已有 `X1/X2...` 子出口時嘅大堂分叉單字母節點（如柯士甸 `B`、何文田 `B`）。
+- **地標正規化與密集出口回填（v0.6.0）**：全角英數轉半角（如 `Ｋ１１` → `K11`）、過濾本站同名「XX站」及泛稱噪音；最近出口優先分配後，密集出口群內不足 3 筆地標嘅有座標出口直接由 `250m`（後備 `400m`）地標池回填最多 5 筆最近地標，確保全線有座標出口零空白。
 - `accessible` 值域：`level`、`ramp`、`lift`、`wheelchair-platform`、`vertical-platform`、`wheelchair-aid`。
 - `landmarks[].c` 值域：`building`、`site`、`street`、`transport`；`m` 為整數公尺（15–400）。
-- 站級欄位 `paidAreaLift`（布林）：付費區升降機（`AJ8`）冇出口代號，改為站級標示。
-- `meta.version` 為 `2`；前端遇到更高版本要降級顯示已有欄位而唔可以崩潰。
 - 歸屬規則同數量見 [`docs/DECISIONS.md`](DECISIONS.md) D12；地標來源、半徑與上限見 D13。
 
 ### Raster Map Label API（只作記錄，不作文字提取）
@@ -69,7 +76,8 @@
 
 ## 5. 瀏覽器本地儲存（`localStorage`／`sessionStorage`）
 
-- `localStorage` `mtr-traffic-learned-v2`：儲存由公開 API 學到嘅各方向站間行車時間修正（`{ "FROM>TO": { sum, n } }`，配合運動學先驗與 `ttnt ≥ 1` 過濾），供重新載入頁面時暖啟動；啟動時會自動清理舊 `mtr-traffic-learned-v1` 同已經廢除嘅暫停開關 `mtr-traffic-paused`（v0.5.0 起冇暫停功能，只残留自動刪除）。
+- `localStorage` `mtr-traffic-theme`：儲存用戶手動切換嘅日間／夜間主題（`"light"` 或 `"dark"`）；未設定時自動跟隨系統 `prefers-color-scheme`。
+- `localStorage` `mtr-traffic-learned-v2`：儲存由公開 API 學到嘅各方向站間行車時間修正（`{ "FROM>TO": { sum, n } }`，配合運動學先驗與 `ttnt ≥ 1` 過濾），供重新載入頁面時暖啟動；啟動時會自動清理舊 `mtr-traffic-learned-v1` 同已經廢除嘅暫停開關 `mtr-traffic-paused`（v0.5.0 起冇暫停功能，只殘留自動刪除）。
 - `sessionStorage` `mtr-traffic-weather-v1`：天文台天氣列嘅當日畫面後備（`{ fnd, rhr, stamp }`），只供斷線時重繪，隨分頁關閉消失，唔算資料集。
 - **天氣資料屬運行時擷取**：由 `assets/weather.js` 即時讀天文台開放數據 API（`data.weather.gov.hk`），**唔入 `data/` 目錄、唔打包、唔再分發**；署名與條款見 [`NOTICE.md`](../NOTICE.md) 第 8 節。
 

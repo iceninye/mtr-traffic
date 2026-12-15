@@ -2,7 +2,9 @@
 
 所有重要改動都會記錄喺此檔。
 
-## [0.5.4] - 2026-12-16
+## [0.7.0] - 2026-12-16
+
+本分支由源頭重構列車追蹤、看板分鐘定位、同向貼尾合併同總站折返格位。原本記錄做 `0.5.3`、`0.5.4` 嘅兩段係同一條未發佈分支嘅中間里程，依家合併做 **0.7.0**，置於已發佈嘅 `0.6.0` 之上；合併只帶入 `lib/tml-motion.js`、`assets/train-schedule.js`、`tools/audit-replay.mjs`、`tools/fixtures/`、CI 閘門同文件，**27 站出口與地標校準、公開車費／輕鐵／接駁巴士、日／夜主題切換、快速跳站等 `0.6.0` 功能一律原樣保留**。
 
 喺 Mac mini 全量 60 小時（9,376 輪）審計暴露嘅四個結構性源頭逐一重寫：定位、貼尾合併同總站格位。黃金考卷同時由 6 段擴充至 **8 段**（新增 `mon-rampup-06.jsonl.gz`、`mon-evening-21.jsonl.gz` 兩段最嚴重嘅過渡時段），本地單程重放共 **797 輪**。
 
@@ -10,50 +12,66 @@
 - **基線（HEAD，8 段合併重放）**：中途突消失 **190**、漏畫實車 **202**、幽靈停站 **0**、同向貼尾重複 **7**、兩端總站折返異常 **1,039**，合計 **1,438**。
 - **本輪結果**：**15 / 5 / 0 / 6 / 0**，合計 **26**（−98.2%）。幽靈停站紅線全程維持 **0**，`isGhostRun` 嘅定義冇鬆動過。
 
-### Step 1：看板分鐘定位（[lib/tml-motion.js](lib/tml-motion.js)）
-- **`nearestNose()`／`nosePlan()`**：每輪為每架車搵佢**自己最接近此刻嘅公開月台分鐘**（只採本輪新鮮讀數 `FRESH_EVIDENCE_MS` 以內），前後兩個方向都改時鐘——向前追趕嘅上限 `NOSE_ADVANCE_MAX_MS = 150s`，並由 `nosePlan()` 前排優先領取，一個月台分鐘只歸一架車；**領取前已經檢查安全間距**，唔准任何一分鐘將車貼到同方向前車 `SAFE_SPACING_KM` 以內（總站月台除外）。佈局事後先拉開就會強迫倒車，所以判據放喺領格之前。
-- **落點置於停站正中**：`ttnt = 0` 代表車喺月台上，時鐘設喺 `cum + DWELL_SEC / 2`，唔再企喺「段／站」接縫——接縫會畀模型畫成仲未入站嘅箭嘴，相位錯，而且繞過所有檢查泊站圓點嘅規則。
-- **`retreatToBoard()`：否決落點，唔刪身份**：舊行為係幽靈檢查一觸發就將成架車由 `runs` 拎走，正正係「中途突消失」嘅發動機（全量審計 576 次入面好大一部分咁黎）。依家以 15 秒步長、最長 150 秒退回一個新板唔反對嘅落點；撤離額外適用較嚴嘅規則——唔單止唔准泊喺新板讀 `≥ 3` 分鐘嘅空月台，連喺嗰個月台讀空期間把箭嘴插入都唔准。兩輪掃描（先嚴格、後用共用幽靈規則）保證一次壞擬合唔會再令車蒸發。
-- **尾段與中途單格起載（`singleReadingCounts()`）**：駛入總站前最後三個站（`TSH/HEO/MOS → WKS`、`TIS/SIH → TUM`）同一個讀到 `ttnt = 0` 嘅中途站單筆新證，皆准單獨起載／續蹤；但起載同改鐘一律受**本輪最接近嘅公開月台分鐘封頂**（`update()` 取 `max(fit.t0, nose.t0)`），所以過舊或被整分鐘截斷嘅讀數唔會將實車拉到新板證明係空嘅月台。呢一改動將烏溪沙尾三站嘅漏畫徹底歸零（基線 HEO 50／MOS 30／TSH 26 → 0）。
-- **月台鎖定放行條件修正**：下一站嗰格鐘點要比該段通行時間再少過一個停站時長（`nextRemSec < runSec - DWELL_SEC`）先算「已經離站」；淨係「而家走啱啱趕切」屬於鐘點追緊、唔係車喺郁，唔可以因此取消一個新板仍然讀 `ttnt = 0` 嘅月台。車正泊緊新板確認嘅月台時，同一個月台嘅分鐘亦唔再改佢嘅時鐘。
-
-### Step 2：同向貼尾物理硬合併（[lib/tml-motion.js](lib/tml-motion.js)）
-- **`TRAIN_LEN_KM = 0.15`**：八卡電動列車車身約一百五十米，同方向兩條鏈嘅落點距少過一架車身就係同一架車被拆開——即使用公開格相差幾分鐘、甚至板只列 `2.0 m`（星期一尖峰 `gap = 0.000 km` 嗰類）都直接合併，保留較資深 ID。
-- **但唔准用防貼尾鉗位本身作為證據**：鉗位會將真跟車停喺 `SAFE_SPACING_KM` 邊緣，該帶（0.15–0.25 km）要合併必須另外滿足「同輪冇共站相差 ≥ 45 秒嘅兩班鐵證」（`distinctBoardProof`），否則會誤殺真車——驗證器嘅「單次漏讀兩車都要存活」場景正正就係踩喺呢條線上反映出來。
-
-### Step 3：總站 FIFO 同出發格位（[assets/train-schedule.js](assets/train-schedule.js)）
-- **`wait@term` 同 inbound 格位統一經同一個 `outwardLeg()` 佔格機制**，徹底消除撞格；`firstSlot(lo, want)` 配 `grid - want <= beatMs` 與 `MAX_GRID_BEATS = 4` 約束外推步數，消除過長等待。
-- **量度**：兩端總站折返異常 **1,039 → 0**，WKS 與 TUM 嘅 `excess-wait` 同 `slot-collision` **皆為 0**（基線 wait 446/548、clash 27/18）。
-
-### CI 閘門、快取與文件
-- **`audit-replay` 閘門升級**（[.github/workflows/test.yml](.github/workflows/test.yml)）：斷言考卷為 8 段；幽靈停站 = 0 維持絕對紅線；總站折返改為**同時閘住 `excess-wait` 與 `slot-collision`**（即 `counts.terminusTurnaround === 0`）；新增三項回歸上限——中途突消失 ≤ 20、漏畫實車 ≤ 8、同向貼尾重複 ≤ 8、總量 ≤ 36，防止任何「用消失換幽靈」嘅零碎改動。
-- **Service Worker 升至 `v13` 與版本 `0.5.4`**（[sw.js](sw.js)、[tools/validate_sw.mjs](tools/validate_sw.mjs)、[assets/app.js](assets/app.js)、[docs/APP.md](docs/APP.md)）。
-- **文件同步**（[docs/ALGORITHM.md](docs/ALGORITHM.md)）：第 4 節補寫看板分鐘定位（`nearestNose`／`nosePlan`／`retreatToBoard`）、車身長度硬合併判據、尾段單格起載與月台鎖定放行條件。
-
-### 樣本規模與常數敏感度（誠實聲明）
-- 本地 8 段考卷合共 **797 筆記錄 ≈ 連續 2.8 小時**嘅真實重放（跨日牆鐘 55 小時唔等於重放時長），**唔係** Mac mini 嗰次 9,376 輪／60 小時全量；兩者絕對數唔可直接對比，本節只比較**同一套本地考卷嘅前後**。
-- 常數敏感度以本地樣本掃過：`NOSE_ADVANCE_MAX_MS` 60/100/150/240/600 s → 33/32/31/31/31；`NOSE_KEEP_KM` 0.35/0.5/0.65/0.8/1.0 → 33/31/34/27/40；`RETREAT_STEP_MS` 10/15/25 → 31/31/33；`TRAIN_LEN_KM` 0.15/0.25 → 26/27。揀 0.5／0.15 而唔係 0.8 嗰個 dip，係為咗唔將 797 輪樣本嘅曲線擬合成規則；上述敏感度數字出自舊一版（無 `retreatClear`／無車身長度判據）配置，故與本輪 26 有少許出入，但相對趨勢一致。
-
-## [0.5.3] - 2026-12-15
-
-由源頭重構總站折返配對同列車身分追蹤，將 6 段真實公開 API 黃金考卷（`tools/fixtures/`，619 輪）嘅物理紅線違規大幅下調。審計判卷器本身亦先行修正（見下），令基線可信。
-
 ### 判卷器修正（Step 0）
-- **按檔案起始鐘點排序 + 每個新檔／跨檔時序跳變強制重置追蹤器**（[tools/audit-replay.mjs](tools/audit-replay.mjs)）：旧版按檔名順序餵入，而各段錄影時序並唔係檔名序（例如假日離峰比平日繁忙早成兩日），加上非遞增時間被 `prevNow + 1` 鉗住，會令成段舊錄影被當成同一時刻重放、追蹤器永不重置而虛報大量重複。改為讀每檔首筆記錄嘅 `recordedAt` 排序，並喺每轉新檔或 `|ms - prevMs| > 180s`（任意方向）時清空 `edgeTracker`／`tracker`。記錄檔重設數 `fileResets` 亦納入報告。
-
-### 總站折返重構（Step 1B）
-- **出發格 1 對 1 順序配對，移除固定視窗截斷**（[assets/train-schedule.js](assets/train-schedule.js)）：`returnLeg()` 改寫為將對向月台建模為出發格，一次性錨定真實公開讀數，依 `arriveTerm` 升序 1 對 1 分配，每格相隔 ≥ `MIN_SLOT_MS = 30s`。公開列只有落喺一個班距（`boardTol`）內先算呢架車、超出即屬後續班車（根除虛報 15–90 分鐘折返）；班距外推錨點唔隨配對進度前移（根除長queue漂移），並受全綫通行班距下限約束。刪除已失效嘅 `SCHED_HORIZON_MS`／`CADENCE_STALE`。
-- **量度**：兩端總站折返異常由 **8,241 降至 28**，WKS 與 TUM 嘅「過長等待」組件皆為 **0**，其餘只餘同向貼尾衍生嘅極少數 slot 碰撞。
+- **按檔案起始鐘點排序 + 每個新檔／跨檔時序跳變強制重置追蹤器**（[tools/audit-replay.mjs](tools/audit-replay.mjs)）：舊版按檔名順序餵入，而各段錄影時序並唔係檔名序（例如假日離峰比平日繁忙早成兩日），加上非遞增時間被 `prevNow + 1` 鉗住，會令成段舊錄影被當成同一時刻重放、追蹤器永不重置而虛報大量重複。改為讀每檔首筆記錄嘅 `recordedAt` 排序，並喺每轉新檔或 `|ms - prevMs| > 180s`（任意方向）時清空 `edgeTracker`／`tracker`。記錄檔重設數 `fileResets` 亦納入報告。
 
 ### 列車身分守恒（Step 1A）
 - **去重保留較資深感別**（[lib/tml-motion.js](lib/tml-motion.js) `dedupeRuns`）：實體車一時裂成兩條鏈時，存活嗰條改用較早 `createdAt`（或揀中）嘅 ID，唔再「最新讀數優先」，避免畫面正畫緊嘅車蒸發再喺隔籬重新派號。
 - **幽靈判定只殺泊站圓點同純滑行無新證**（`isGhostRun`）：`phase = run` 分支加入證據過期條件（`ms - seenAt > FRESH_EVIDENCE_MS`），令一 Hop 之外、本輪先讀過看板嘅真實車唔會被正常班牌延遲誤殺；泊站（`dwell`／`wait`／`arrived`）幽靈檢查維持嚴格，零幽靈停站紅線保持 0。
 - **量度**：中途突消失 **207 → 173**、漏畫實車 **217 → 164**、同向貼尾重複 **11 → 10**、幽靈停站維持 **0**；平均每輪繪製列車由 32.8 升至 34.4。
 
-### CI、快取與文件
+### 看板分鐘定位（Step 1，[lib/tml-motion.js](lib/tml-motion.js)）
+- **`nearestNose()`／`nosePlan()`**：每輪為每架車搵佢**自己最接近此刻嘅公開月台分鐘**（只採本輪新鮮讀數 `FRESH_EVIDENCE_MS` 以內），前後兩個方向都改時鐘——向前追趕嘅上限 `NOSE_ADVANCE_MAX_MS = 150s`，並由 `nosePlan()` 前排優先領取，一個月台分鐘只歸一架車；**領取前已經檢查安全間距**，唔准任何一分鐘將車貼到同方向前車 `SAFE_SPACING_KM` 以內（總站月台除外）。佈局事後先拉開就會強迫倒車，所以判據放喺領格之前。
+- **落點置於停站正中**：`ttnt = 0` 代表車喺月台上，時鐘設喺 `cum + DWELL_SEC / 2`，唔再企喺「段／站」接縫——接縫會畀模型畫成仲未入站嘅箭嘴，相位錯，而且繞過所有檢查泊站圓點嘅規則。
+- **`retreatToBoard()`：否決落點，唔刪身份**：舊行為係幽靈檢查一觸發就將成架車由 `runs` 拎走，正正係「中途突消失」嘅發動機（全量審計 576 次入面好大一部分咁黎）。依家以 15 秒步長、最長 150 秒退回一個新板唔反對嘅落點；撤離額外適用較嚴嘅規則——唔單止唔准泊喺新板讀 `≥ 3` 分鐘嘅空月台，連喺嗰個月台讀空期間把箭嘴插入都唔准。兩輪掃描（先嚴格、後用共用幽靈規則）保證一次壞擬合唔會再令車蒸發。
+- **尾段與中途單格起載（`singleReadingCounts()`）**：駛入總站前最後三個站（`TSH/HEO/MOS → WKS`、`TIS/SIH → TUM`）同一個讀到 `ttnt = 0` 嘅中途站單筆新證，皆准單獨起載／續蹤；但起載同改鐘一律受**本輪最接近嘅公開月台分鐘封頂**（`update()` 取 `max(fit.t0, nose.t0)`），所以過舊或被整分鐘截斷嘅讀數唔會將實車拉到新板證明係空嘅月台。呢一改動將烏溪沙尾三站嘅漏畫徹底歸零（基線 HEO 50／MOS 30／TSH 26 → 0）。
+- **月台鎖定放行條件修正**：下一站嗰格鐘點要比該段通行時間再少過一個停站時長（`nextRemSec < runSec - DWELL_SEC`）先算「已經離站」；淨係「而家走啱啱趕切」屬於鐘點追緊、唔係車喺郁，唔可以因此取消一個新板仍然讀 `ttnt = 0` 嘅月台。車正泊緊新板確認嘅月台時，同一個月台嘅分鐘亦唔再改佢嘅時鐘。
+
+### 同向貼尾物理硬合併（Step 2，[lib/tml-motion.js](lib/tml-motion.js)）
+- **`TRAIN_LEN_KM = 0.15`**：八卡電動列車車身約一百五十米，同方向兩條鏈嘅落點距少過一架車身就係同一架車被拆開——即使用公開格相差幾分鐘、甚至板只列 `2.0 m`（星期一尖峰 `gap = 0.000 km` 嗰類）都直接合併，保留較資深 ID。
+- **但唔准用防貼尾鉗位本身作為證據**：鉗位會將真跟車停喺 `SAFE_SPACING_KM` 邊緣，該帶（0.15–0.25 km）要合併必須另外滿足「同輪冇共站相差 ≥ 45 秒嘅兩班鐵證」（`distinctBoardProof`），否則會誤殺真車——驗證器嘅「單次漏讀兩車都要存活」場景正正就係踩喺呢條線上反映出來。
+
+### 總站折返與出發格位（Step 1B／Step 3，[assets/train-schedule.js](assets/train-schedule.js)）
+- **出發格 1 對 1 順序配對，移除固定視窗截斷**（[assets/train-schedule.js](assets/train-schedule.js)）：`returnLeg()` 改寫為將對向月台建模為出發格，一次性錨定真實公開讀數，依 `arriveTerm` 升序 1 對 1 分配，每格相隔 ≥ `MIN_SLOT_MS = 30s`。公開列只有落喺一個班距（`boardTol`）內先算呢架車、超出即屬後續班車（根除虛報 15–90 分鐘折返）；班距外推錨點唔隨配對進度前移（根除長隊漂移），並受全綫通行班距下限約束。刪除已失效嘅 `SCHED_HORIZON_MS`／`CADENCE_STALE`。
+- **量度**：兩端總站折返異常由 **8,241 降至 28**，WKS 與 TUM 嘅「過長等待」組件皆為 **0**，其餘只餘同向貼尾衍生嘅極少數 slot 碰撞。
+- **`wait@term` 同 inbound 格位統一經同一個 `outwardLeg()` 佔格機制**，徹底消除撞格；`firstSlot(lo, want)` 配 `grid - want <= beatMs` 與 `MAX_GRID_BEATS = 4` 約束外推步數，消除過長等待。
+- **量度**：兩端總站折返異常 **1,039 → 0**，WKS 與 TUM 嘅 `excess-wait` 同 `slot-collision` **皆為 0**（基線 wait 446/548、clash 27/18）。
+
+### CI 閘門、快取與文件
 - **黃金考卷重放納入 CI**（[.github/workflows/test.yml](.github/workflows/test.yml)）：新增兩步——斷言 `tools/fixtures/` 唔喺 `sw.js` 預快取清單（防止成 MB 原始錄影派給訪客），以及跑 `audit-replay` 並閘住兩個已歸零嘅硬指標（幽靈停站 = 0、總站過長折返 excess-wait = 0）作為回歸防線。
-- **Service Worker 升至 `v12` 與版本 `0.5.3`**（[sw.js](sw.js)、[tools/validate_sw.mjs](tools/validate_sw.mjs)、[assets/app.js](assets/app.js)、[docs/APP.md](docs/APP.md)）。
-- **文件同步**（[docs/ALGORITHM.md](docs/ALGORITHM.md)）：第 2／4／6 節改述出發格折返同身分守恒規則，移除 `SCHED_HORIZON_MS` 假設條目。
+- **`audit-replay` 閘門升級**（[.github/workflows/test.yml](.github/workflows/test.yml)）：斷言考卷為 8 段；幽靈停站 = 0 維持絕對紅線；總站折返改為**同時閘住 `excess-wait` 與 `slot-collision`**（即 `counts.terminusTurnaround === 0`）；新增三項回歸上限——中途突消失 ≤ 20、漏畫實車 ≤ 8、同向貼尾重複 ≤ 8、總量 ≤ 36，防止任何「用消失換幽靈」嘅零碎改動。
+- **Service Worker 升至 `v13` 與版本 `0.7.0`**（[sw.js](sw.js)、[tools/validate_sw.mjs](tools/validate_sw.mjs)、[assets/app.js](assets/app.js)、[docs/APP.md](docs/APP.md)）：`0.6.0` 已佔用 `v12`，本版喺佢之上加一；原本記錄做 `0.5.3`／`0.5.4` 嘅快取號（`v12`／`v13`）合併至此。
+- **文件同步**（[docs/ALGORITHM.md](docs/ALGORITHM.md)）：第 4 節補寫看板分鐘定位（`nearestNose`／`nosePlan`／`retreatToBoard`）、車身長度硬合併判據、尾段單格起載與月台鎖定放行條件；第 2／6 節改述出發格折返同身分守恒規則，並移除 `SCHED_HORIZON_MS` 假設條目。
+
+### 樣本規模與常數敏感度（誠實聲明）
+- 本地 8 段考卷合共 **797 筆記錄 ≈ 連續 2.8 小時**嘅真實重放（跨日牆鐘 55 小時唔等於重放時長），**唔係** Mac mini 嗰次 9,376 輪／60 小時全量；兩者絕對數唔可直接對比，本節只比較**同一套本地考卷嘅前後**。
+- 常數敏感度以本地樣本掃過：`NOSE_ADVANCE_MAX_MS` 60/100/150/240/600 s → 33/32/31/31/31；`NOSE_KEEP_KM` 0.35/0.5/0.65/0.8/1.0 → 33/31/34/27/40；`RETREAT_STEP_MS` 10/15/25 → 31/31/33；`TRAIN_LEN_KM` 0.15/0.25 → 26/27。揀 0.5／0.15 而唔係 0.8 嗰個 dip，係為咗唔將 797 輪樣本嘅曲線擬合成規則；上述敏感度數字出自舊一版（無 `retreatClear`／無車身長度判據）配置，故與本輪 26 有少許出入，但相對趨勢一致。
+
+## [0.6.0] - 2026-12-13
+
+全面校準 27 站出口與周邊地標資料準確度、補充公開票價／輕鐵／港鐵接駁巴士與轉乘資訊，並加入日間／夜間主題開關、快速跳站、相鄰車站切換及介面可讀性升級（追蹤與折返演算法維持不變）。
+
+### 資料準確度修復
+- **跨站出口精準歸屬與大堂分叉過濾**（[tools/build_station_info.py](tools/build_station_info.py)、[data/tml-stations-info.json](data/tml-stations-info.json)）：
+  - 多站體轉乘站改按聚落內最近成員計距，收回美孚站 `A` 出口（`百老匯街`）；
+  - 結合 OSM `stop_area`／`station` 關係及共用綜合體字母邊界：柯士甸站嚴格只收 `A–F`（徹底剔除混入嘅香港西九龍高鐵站 `J、K1、K2、N` 等出口，並還原柯士甸站自身嘅 `A` 與 `F` 出口節點）；尖東站收齊共用行人隧道網 `J4、J5、L1、L3、L5、L6、N2、N3、N5`（同時阻擋尖沙咀站 `A–H、R` 滲入）；
+  - 自動剔除已有 `X1/X2…` 編號子出口時嘅地下大堂分叉單字母節點（清除柯士甸 `B`、何文田 `B`）；
+  - 移除過時 Overpass 鏡像，新增 IPv4 優先解析、官方 OSM API v0.6 分站 bbox 自動後備（連 `429` 退避重試）及地政總署圖磚重試，保留鑽石山新 `D` 出口與車公廟全套地標。
+- **地標全半角正規化、去重除噪與零空白回填**（[tools/build_station_info.py](tools/build_station_info.py)）：將全角英數轉為半角（如 `Ｋ１１` → `K11`、`Ｔｈｅ ＹＯＨＯ Ｈｕｂ` → `The YOHO Hub`），過濾本站同名「XX站」、理工大學柱號與泛稱噪音；密集出口群喺最近分配後若不足 3 筆地標，自動由 `250m`（後備 `400m`）地標池回填最多 5 筆最近地標，全線 **175 個有座標 OSM 出口全部配有地標（共 1,364 筆，0 空白）**。
+
+### 公開資料補充
+- **站對站公開票價與預計車程**（[data/tml-stations-info.json](data/tml-stations-info.json)、[assets/station-card.js](assets/station-card.js)、[assets/app.js](assets/app.js)）：整合 `opendata.mtr.com.hk` 公開 `mtr_lines_fares.csv` 全線 351 組對稱站對（覆蓋全部 702 個起訖組合），站卡新增「車程與車費」區塊，任選目的地即顯示站數、公開軌距公里數、運動學／實時模型預計分鐘，以及八達通（成人／學生・小童／樂悠咭 60+／長者・殘疾）與單程票（成人／特惠）票價。
+- **完整轉乘、輕鐵路綫與港鐵接駁巴士**（[assets/app.js](assets/app.js)、[assets/station-card.js](assets/station-card.js)、[tools/build_station_info.py](tools/build_station_info.py)）：主圖與站卡補齊新界西北 4 站（屯門、兆康、天水圍、元朗）**輕鐵**轉乘徽章與停靠路綫編號、5 站（含朗屏）**港鐵接駁巴士**可展開清單，以及柯士甸站往**高速鐵路（香港西九龍站）**與尖東站往**尖沙咀站**行人通道提示。資料檔體積維持 `202.3 KB`（gzip `34.3 KB`），低於 250 KB 上限。
+
+### 主題開關、可讀性與 UX／UI 升級
+- **日間／夜間主題開關（`#theme-toggle`）**（[index.html](index.html)、[assets/app.css](assets/app.css)、[assets/app.js](assets/app.js)、[assets/helpers.js](assets/helpers.js)）：首次造訪自動跟隨系統 `prefers-color-scheme`，點擊即時於日間淺色／夜間深色二態間切換並記憶於 `localStorage`（`mtr-traffic-theme`），配合 `<head>` 同步預載腳本防止首屏閃白，切換時即時重算 27 站膠囊對比色與瀏覽器 `theme-color`。
+- **頁首快速跳站（`#station-jump`）與站卡上一站／下一站切換**（[index.html](index.html)、[assets/app.js](assets/app.js)、[assets/station-card.js](assets/station-card.js)）：頁首一鍵跳至任一車站並平滑捲動高亮開卡；站卡頂欄下方新增 `‹ 上一站` / `XX / 27` / `下一站 ›` 導覽列（支援鍵盤 `ArrowLeft`／`ArrowRight`），跨站切換時保留已選車費目的地以便比較。
+- **版面與可讀性打磨**（[assets/app.css](assets/app.css)、[assets/app.js](assets/app.js)、[assets/station-card.js](assets/station-card.js)）：主圖轉乘徽章改用中文路綫名並按 WCAG 4.5:1 自動選墨色，加入站名至倒數欄微虛線導引線與懸停／開卡整列高亮；全頁倒數、班次分鐘、車費與距離統一套用 `tabular-nums` 等寬數字；地標加上類別標籤（`大廈／地點／街道／交通`），搜尋框支援 NFKC 全半角即時匹配。
+
+### 快取、測試與文件
+- **Service Worker 升至 `v12` 與版本 `0.6.0`**（[sw.js](sw.js)、[tools/validate_sw.mjs](tools/validate_sw.mjs)、[assets/app.js](assets/app.js)）。
+- **擴充靜態與模型驗證**（[tools/validate_data.mjs](tools/validate_data.mjs)、[tools/validate_model.mjs](tools/validate_model.mjs)）：新增 351 組票價對稱與上下限、輕鐵／接駁巴士、共用站體出口邊界、大堂分叉節點、零空白地標、全角字元清零、日／夜主題二態邏輯、NFKC 搜尋及 6 種轉乘徽章 WCAG 4.5:1 對比度斷言。
+- **文件同步**（[docs/APP.md](docs/APP.md)、[docs/DATA.md](docs/DATA.md)、[NOTICE.md](NOTICE.md)）：補錄公開資料集來源與新介面元件說明，全倉庫維持相對路徑。
 
 ## [0.5.2] - 2026-12-12
 

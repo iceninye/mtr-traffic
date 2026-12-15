@@ -8,11 +8,11 @@ import { createEdgeTracker, createTracker, follow, SAFE_SPACING_KM, TERMINAL_MIN
 import { estimateTrains, setChainToleranceMs, setHopModel } from "../lib/mtr-estimate.js"
 import { createNetwork } from "../lib/mtr-network.js"
 import { STRINGS } from "../assets/strings.js"
-import { sortByDue } from "../assets/helpers.js"
+import { nextTheme, normalizeQuery, resolveTheme, sortByDue } from "../assets/helpers.js"
 import { CAPSULE_ALPHA, CAPSULE_RING, MIN_CAPSULE_CONTRAST, STATION_COLORS, THEME_BG, capsuleColor, contrastRatio, hexToRgb, paintedCapsule, rgbToHsl } from "../assets/station-colors.js"
 import { DWELL_SEC, TURN_MIN_SEC, buildSchedule, hhmm, passedCount } from "../assets/train-schedule.js"
 import { hkToday, pickObservedTemp, weatherLine } from "../assets/weather.js"
-import { exitBadgeHtml, mosaicPalette, mosaicSvg, mosaicTiles } from "../assets/station-card.js"
+import { adjacentStations, defaultFareDest, exitBadgeHtml, lookupFare, mosaicPalette, mosaicSvg, mosaicTiles } from "../assets/station-card.js"
 
 const root = fileURLToPath(new URL("..", import.meta.url))
 const read = (p) => JSON.parse(readFileSync(join(root, p), "utf8"))
@@ -894,6 +894,62 @@ check(contrastRatio("#ffffff", STATION_COLORS.MEF.bg) > 3 && contrastRatio("#fff
 
   const e = weatherLine({ fnd: { weatherForecast: [{ forecastDate: "20261211", ForecastIcon: 62 }] }, rhr: null, now, strings: s })
   check(e.tier === "date", "a half-filled forecast entry is not shown as a temperature")
+}
+
+/* --------------------- Day/Night theme, NFKC search, nav & official fares */
+
+{
+  // 2-state theme toggle defaults to OS prefers-color-scheme and flips cleanly.
+  check(resolveTheme(null, true) === "dark" && resolveTheme(null, false) === "light", "first visit follows system prefers-color-scheme")
+  check(resolveTheme("light", true) === "light" && resolveTheme("dark", false) === "dark", "saved Day/Night preference overrides system theme")
+  check(resolveTheme("bogus", true) === "dark" && resolveTheme("", false) === "light", "unknown saved theme falls back to system theme")
+  check(nextTheme("dark") === "light" && nextTheme("light") === "dark", "theme button toggles strictly between dark and light")
+  check(
+    /:root\[data-theme="dark"\]/u.test(darkSheet) &&
+      /:root:not\(\[data-theme="dark"\]\)/u.test(css.slice(lightAt)) &&
+      /:root\[data-theme="light"\]/u.test(css.slice(lightAt)),
+    "CSS declares explicit dark and light data-theme overrides around the media query",
+  )
+
+  // NFKC full-width / half-width landmark search equivalence.
+  check(normalizeQuery("  Ｋ１１ Art Mall ") === "k11 art mall", "NFKC normalizes full-width K11")
+  check(normalizeQuery("Ｔｈｅ　ＹＯＨＯ　Ｈｕｂ") === normalizeQuery("the yoho hub"), "NFKC normalizes full-width YOHO Hub and ideographic space")
+
+  // Adjacent station quick-switch & symmetric 702-pair fare lookup.
+  const tumAdj = adjacentStations(model.order, "TUM")
+  const shmAdj = adjacentStations(model.order, "SHM")
+  const wksAdj = adjacentStations(model.order, "WKS")
+  check(tumAdj.prev === null && tumAdj.next === "SIH" && tumAdj.index === 0 && tumAdj.total === 27, "TUM prev/next bounds")
+  check(shmAdj.prev === "CIO" && shmAdj.next === "TSH", "SHM prev/next stations")
+  check(wksAdj.prev === "MOS" && wksAdj.next === null && wksAdj.index === 26, "WKS prev/next bounds")
+  check(defaultFareDest(model.order, "TUM") === "WKS" && defaultFareDest(model.order, "WKS") === "TUM", "termini default to full-line opposite terminus")
+  check(defaultFareDest(model.order, "SHM") === "HUH" && defaultFareDest(model.order, "SHM", "MEF") === "MEF", "intermediate stations default to HUH and keep user destination")
+
+  const info = read("data/tml-stations-info.json")
+  check(lookupFare(info.fares, "TUM", "TUM") === null, "same-station fare lookup returns null")
+  for (const a of model.order) {
+    for (const b of model.order) {
+      if (a === b) continue
+      const ab = lookupFare(info.fares, a, b)
+      const ba = lookupFare(info.fares, b, a)
+      check(
+        ab !== null &&
+          ba !== null &&
+          ab.octAdult === ba.octAdult &&
+          ab.octStudent === ba.octStudent &&
+          ab.singleAdult === ba.singleAdult &&
+          ab.octAdult >= ab.octElderlyPwd,
+        `fare lookup symmetric and valid for ${a}<->${b}`,
+      )
+    }
+  }
+
+  // Every interchange badge colour clears WCAG AA 4.5:1 with its chosen ink.
+  for (const [line, hex] of [["LR", "#D3A809"], ["TWL", "#E2231A"], ["TCL", "#F7943E"], ["HSR", "#9D968D"], ["EAL", "#5EB6E4"], ["KTL", "#00AB4E"]]) {
+    const ink = contrastRatio(hex, "#ffffff") >= 4.5 ? "#ffffff" : "#16202c"
+    const ratio = contrastRatio(hex, ink)
+    check(ratio >= 4.5, `interchange pill ${line} (${hex}) clears 4.5:1 with ${ink} (got ${ratio.toFixed(2)})`)
+  }
 }
 
 if (failed) process.exit(1)

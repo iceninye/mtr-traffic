@@ -8,6 +8,15 @@
 <meta name="description" content="屯馬綫列車動態圖 — 只用港鐵公開到站倒數推算列車位置，27 站實時班次。Tuen Ma Line live train diagram, estimated from MTR open arrival countdowns only.">
 <title>屯馬綫列車動態圖 · Tuen Ma Line Live</title>
 <link rel="stylesheet" href="assets/app.css">
+<script>
+try {
+  const saved = localStorage.getItem("mtr-traffic-theme")
+  const dark = saved === "dark" || (saved !== "light" && matchMedia("(prefers-color-scheme: dark)").matches)
+  document.documentElement.dataset.theme = dark ? "dark" : "light"
+  const meta = document.querySelector('meta[name="theme-color"]')
+  if (meta) meta.setAttribute("content", dark ? "#070b14" : "#f4f6f9")
+} catch {}
+</script>
 <link rel="icon" href="assets/icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png">
 <meta name="apple-mobile-web-app-title" content="屯馬綫動態圖">
@@ -31,11 +40,22 @@
       <div class="clock" id="clock"><b>--:--:--</b><span class="wx" id="wx"></span></div>
     </div>
 
-    <div class="status">
-      <span class="pulse" id="pulse" data-state="loading" aria-hidden="true"></span>
-      <span id="status-text">載入中…</span>
-      <span class="sep" aria-hidden="true">·</span>
-      <span id="status-counts"></span>
+    <div class="status-bar">
+      <div class="status">
+        <span class="pulse" id="pulse" data-state="loading" aria-hidden="true"></span>
+        <span id="status-text">載入中…</span>
+        <span class="sep" aria-hidden="true">·</span>
+        <span id="status-counts"></span>
+      </div>
+      <div class="top-tools">
+        <select class="jump-select" id="station-jump" aria-label="快速跳至車站並開啟車站資訊">
+          <option value="">快速跳站…</option>
+        </select>
+        <button type="button" class="theme-btn" id="theme-toggle" aria-label="切換至日間淺色模式">
+          <span class="theme-icon" id="theme-icon" aria-hidden="true"></span>
+          <span class="theme-label" id="theme-label">夜間</span>
+        </button>
+      </div>
     </div>
     <div class="period" id="period" data-peak="0" hidden><span id="period-text"></span></div>
 
