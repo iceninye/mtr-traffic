@@ -130,11 +130,11 @@ function returnLeg(run, term, arriveTerm, ctx, now) {
     return sideOf(ctx.model, term, o.dest) === opp
   })
 
-  // Published opposite-platform departures, deduplicated to at least 5 s apart.
+  // Published opposite-platform departures, deduplicated to at least a slot apart.
   const rawDeps = rows.map((o) => ctx.model.boardDueMs(o)).filter(Number.isFinite).sort((a, b) => a - b)
   const deps = []
   for (const ms of rawDeps) {
-    if (!deps.length || ms - deps[deps.length - 1] >= 5_000) deps.push(ms)
+    if (!deps.length || ms - deps[deps.length - 1] >= MIN_SLOT_MS) deps.push(ms)
   }
 
   // Cadence is the platform's own spacing between published departures; when the
@@ -183,8 +183,10 @@ function returnLeg(run, term, arriveTerm, ctx, now) {
     deps.forEach((ms, i) => { if (idleSet.has(ms)) used.add(i) })
   }
 
-  // FIFO queue of everything that turns at this terminus: this train plus every
-  // other train bound for it, ordered by when it becomes available.
+  // The FIFO queue of everything that turns at this terminus: this train plus every
+  // other train bound for it, ordered by when it becomes available. It is built
+  // BEFORE the grid is fixed, because the queue's own arrival spacing is the
+  // strongest evidence of how fast this platform can actually turn stock.
   const queue = []
   const seenIds = new Set()
   const addCandidate = (id, arrMs) => {
@@ -195,40 +197,72 @@ function returnLeg(run, term, arriveTerm, ctx, now) {
   addCandidate(run.id, arriveTerm)
   for (const r of ctx.runs ?? []) {
     if (r.id === run.id || r.dest !== term) continue
+    // A train already sitting on the departure platform is booked through the
+    // `idle` reservation above, so it must not also enter the arrival FIFO.
     if (r.pos?.phase === "wait" && r.pos.from === term) continue
-    if (r.pos?.phase === "arrived" && r.pos.from === term) {
-      addCandidate(r.id, Number.isFinite(r.arrivedAt) ? r.arrivedAt : now)
-      continue
-    }
+    // Every other train turns at its PROJECTED arrival — the exact same value
+    // buildSchedule computes for that train when it is the focal run. Using the
+    // raw `arrivedAt` clock here instead would make the queue order (and so the
+    // shared booking) depend on which train is focal, letting two trains be
+    // handed the same departure minute across separate calls — the clash.
     const leg = outwardLeg(r, ctx)
     const last = leg[leg.length - 1]
     if (last && Number.isFinite(last.at)) addCandidate(r.id, last.at)
   }
   queue.sort((a, b) => (a.arr - b.arr) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
 
+  // How fast trains really reach this terminus: the median gap between the
+  // consecutive arrivals we can already see. A terminus cannot turn stock slower
+  // than the line feeds it, so during a headway change (early ramp-up, evening
+  // thin-out) the published board/EMA cadence can read far coarser than the true
+  // arrival pace. Stepping the whole queue on that stale beat is what dragged
+  // every train behind it one coarse beat further and invented the 15–30 min
+  // "turnarounds". Cap the extrapolation beat at the real arrival pace.
+  const arrSecs = queue.map((q) => q.arr).filter(Number.isFinite).sort((a, b) => a - b)
+  const arrGaps = arrSecs.slice(1).map((v, i) => (v - arrSecs[i]) / 1000)
+    .filter((g) => g >= CADENCE_MIN_SEC && g <= CADENCE_MAX_SEC)
+  const arrivalPaceMs = arrGaps.length ? median(arrGaps) * 1000 : null
+  let beatMs = cadenceMs
+  if (Number.isFinite(arrivalPaceMs) && beatMs != null && arrivalPaceMs < beatMs) beatMs = arrivalPaceMs
+  if (beatMs != null && beatMs < MIN_SLOT_MS) beatMs = MIN_SLOT_MS
+
   // Earliest free slot at or after `lo`. A real published departure is used
   // directly, but only when it lands within one cadence of this train's earliest
   // release: the terminus board lists several services ahead, and a row further
   // out belongs to a later train, not to the one that just walked in. Taking it
   // anyway is exactly what invented long "turnarounds" for trains that really
-  // leave a couple of minutes after arriving. Past the usable rows the grid steps
-  // in whole beats from the LAST published clock; the anchor never advances with
-  // the bookings, so a long queue cannot drift.
+  // leave a couple of minutes after arriving.
+  //
+  // Past the published rows the platform's own beat is extrapolated — but only for
+  // a bounded horizon. A comb projected many beats past its last observed tooth is
+  // no longer evidence about THIS stock: a queue longer than the line's throughput
+  // would march every late train one tooth further and manufacture a 15–30 minute
+  // layover for a train that really turns in two. Beyond the horizon the honest
+  // answer is the train's own release (`want`), still spaced from the one before
+  // so nothing collides. The anchor never advances with the bookings.
   const boardTol = cadenceMs ?? Infinity
-  const firstSlot = (lo) => {
+  const MAX_GRID_BEATS = 4
+  const firstSlot = (lo, want) => {
     for (let i = 0; i < deps.length; i += 1) {
       if (!used.has(i) && deps[i] >= lo && deps[i] - lo <= boardTol) return { leave: deps[i], source: "board", take: () => used.add(i) }
     }
-    if (cadenceMs == null) return null
+    if (beatMs == null) return null
     if (deps.length) {
       const anchor = deps[deps.length - 1]
-      const hops = Math.max(1, Math.ceil((lo - anchor) / cadenceMs))
-      const grid = anchor + hops * cadenceMs
-      // Only honour the published rhythm when its next beat lands within one
-      // headway of this train's earliest-departable time. A beat further out is
-      // a gap in the service, not this stock turning round, so committing the
-      // turnaround itself (no invented 15–30 min layover) is the honest floor.
-      if (grid - lo <= cadenceMs) return { leave: grid, source: "cadence", take: () => {} }
+      const hops = Math.max(1, Math.ceil((lo - anchor) / beatMs))
+      const grid = anchor + hops * beatMs
+      // Honour the published rhythm only while its next beat is within one beat of
+      // THIS train's own earliest-departable time AND inside the horizon where the
+      // comb still tracks real stock. Bounding the beat against `want` (not the
+      // queue-pushed `lo`) is what stops a ramp-up burst — where several trains
+      // arrive inside one published headway — from marching every late train one
+      // tooth further behind the one before it, which manufactured a 15 minute
+      // "layover" for stock that really turns in a couple. A beat further out than
+      // this train's own release is a service gap belonging to a later train, so
+      // commit the release buffer itself, still spaced from the one before.
+      if (grid - want <= beatMs && lo <= anchor + MAX_GRID_BEATS * beatMs) {
+        return { leave: grid, source: "cadence", take: () => {} }
+      }
       return { leave: lo, source: "model", take: () => {} }
     }
     return { leave: lo, source: "model", take: () => {} }
@@ -237,7 +271,7 @@ function returnLeg(run, term, arriveTerm, ctx, now) {
   let lastAssigned = -Infinity
   for (const q of queue) {
     const want = q.arr + TURN_MIN_SEC * 1000
-    const slot = firstSlot(Math.max(want, lastAssigned + MIN_SLOT_MS))
+    const slot = firstSlot(Math.max(want, lastAssigned + MIN_SLOT_MS), want)
     if (slot) { slot.take(); lastAssigned = slot.leave }
     if (q.id === run.id) {
       return {
