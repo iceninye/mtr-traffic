@@ -25,6 +25,33 @@ jobs:
           node tools/validate_model.mjs
           node tools/validate_feed_errors.mjs
           node tools/validate_proxy.mjs
+      # The golden fixtures are recorded public-API feeds used ONLY as an offline
+      # test corpus. They must never be added to the browser precache, or the
+      # service worker would ship megabytes of raw recordings to every visitor.
+      - name: Fixtures stay out of the service-worker cache
+        run: |
+          if grep -q "tools/fixtures" sw.js; then
+            echo "FAIL: tools/fixtures leaked into the sw.js precache"; exit 1
+          fi
+          echo "fixtures excluded from sw cache OK"
+      # Replays the golden fixtures through the live estimator/tracker/scheduler
+      # and holds the two hard-won floors: zero phantom stop-dots and zero
+      # terminus over-long turnaround (excess-wait). Other red lines are reported
+      # for trend but are not yet at zero, so they do not gate the build.
+      - name: Replay audit on golden fixtures
+        run: |
+          node tools/audit-replay.mjs tools/fixtures/ --max-samples 0
+          node tools/audit-replay.mjs tools/fixtures/ --json > /tmp/audit.json
+          node -e '
+            const a = require("/tmp/audit.json");
+            const excess = (a.findings.terminusTurnaround || [])
+              .filter((f) => f.kind === "excess-wait").length;
+            const bad = [];
+            if (a.counts.ghostStop !== 0) bad.push("ghost-stop must be 0, got " + a.counts.ghostStop);
+            if (excess !== 0) bad.push("terminus excess-wait must be 0, got " + excess);
+            if (bad.length) { console.error(bad.join("\n")); process.exit(1); }
+            console.log("replay gates OK: ghost-stop=0, terminus excess-wait=0");
+          '
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"

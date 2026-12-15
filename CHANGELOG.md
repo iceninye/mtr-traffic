@@ -2,6 +2,27 @@
 
 所有重要改動都會記錄喺此檔。
 
+## [0.5.3] - 2026-12-15
+
+由源頭重構總站折返配對同列車身分追蹤，將 6 段真實公開 API 黃金考卷（`tools/fixtures/`，619 輪）嘅物理紅線違規大幅下調。審計判卷器本身亦先行修正（見下），令基線可信。
+
+### 判卷器修正（Step 0）
+- **按檔案起始鐘點排序 + 每個新檔／跨檔時序跳變強制重置追蹤器**（[tools/audit-replay.mjs](tools/audit-replay.mjs)）：旧版按檔名順序餵入，而各段錄影時序並唔係檔名序（例如假日離峰比平日繁忙早成兩日），加上非遞增時間被 `prevNow + 1` 鉗住，會令成段舊錄影被當成同一時刻重放、追蹤器永不重置而虛報大量重複。改為讀每檔首筆記錄嘅 `recordedAt` 排序，並喺每轉新檔或 `|ms - prevMs| > 180s`（任意方向）時清空 `edgeTracker`／`tracker`。記錄檔重設數 `fileResets` 亦納入報告。
+
+### 總站折返重構（Step 1B）
+- **出發格 1 對 1 順序配對，移除固定視窗截斷**（[assets/train-schedule.js](assets/train-schedule.js)）：`returnLeg()` 改寫為將對向月台建模為出發格，一次性錨定真實公開讀數，依 `arriveTerm` 升序 1 對 1 分配，每格相隔 ≥ `MIN_SLOT_MS = 30s`。公開列只有落喺一個班距（`boardTol`）內先算呢架車、超出即屬後續班車（根除虛報 15–90 分鐘折返）；班距外推錨點唔隨配對進度前移（根除長queue漂移），並受全綫通行班距下限約束。刪除已失效嘅 `SCHED_HORIZON_MS`／`CADENCE_STALE`。
+- **量度**：兩端總站折返異常由 **8,241 降至 28**，WKS 與 TUM 嘅「過長等待」組件皆為 **0**，其餘只餘同向貼尾衍生嘅極少數 slot 碰撞。
+
+### 列車身分守恒（Step 1A）
+- **去重保留較資深感別**（[lib/tml-motion.js](lib/tml-motion.js) `dedupeRuns`）：實體車一時裂成兩條鏈時，存活嗰條改用較早 `createdAt`（或揀中）嘅 ID，唔再「最新讀數優先」，避免畫面正畫緊嘅車蒸發再喺隔籬重新派號。
+- **幽靈判定只殺泊站圓點同純滑行無新證**（`isGhostRun`）：`phase = run` 分支加入證據過期條件（`ms - seenAt > FRESH_EVIDENCE_MS`），令一 Hop 之外、本輪先讀過看板嘅真實車唔會被正常班牌延遲誤殺；泊站（`dwell`／`wait`／`arrived`）幽靈檢查維持嚴格，零幽靈停站紅線保持 0。
+- **量度**：中途突消失 **207 → 173**、漏畫實車 **217 → 164**、同向貼尾重複 **11 → 10**、幽靈停站維持 **0**；平均每輪繪製列車由 32.8 升至 34.4。
+
+### CI、快取與文件
+- **黃金考卷重放納入 CI**（[.github/workflows/test.yml](.github/workflows/test.yml)）：新增兩步——斷言 `tools/fixtures/` 唔喺 `sw.js` 預快取清單（防止成 MB 原始錄影派給訪客），以及跑 `audit-replay` 並閘住兩個已歸零嘅硬指標（幽靈停站 = 0、總站過長折返 excess-wait = 0）作為回歸防線。
+- **Service Worker 升至 `v12` 與版本 `0.5.3`**（[sw.js](sw.js)、[tools/validate_sw.mjs](tools/validate_sw.mjs)、[assets/app.js](assets/app.js)、[docs/APP.md](docs/APP.md)）。
+- **文件同步**（[docs/ALGORITHM.md](docs/ALGORITHM.md)）：第 2／4／6 節改述出發格折返同身分守恒規則，移除 `SCHED_HORIZON_MS` 假設條目。
+
 ## [0.5.2] - 2026-12-12
 
 修復石門實機同方向重複列車貼住入站，並升級車站卡頂欄為 70/25/5 真馬賽克＋深色站名 1px 對比描邊，以及「出 / EXIT」雙格出口指示牌。
