@@ -12,10 +12,14 @@
 //           times are learned from those same public boards
 //
 // Past the terminus the train reverses. MTR publishes no turn duration, so the
-// first departure on the opposite platform is chosen from public data alone, in
-// tiers (see returnLeg): a published board time at that platform, else the
-// cadence measured there, else the fixed engineering buffer below. Those times
-// are estimates and are shown with a "~" so they can never be read as published.
+// first departure on the opposite platform is booked against a DEPARTURE GRID
+// for that platform (see returnLeg): a published board row at that face, else the
+// platform's own measured cadence stepped forward in whole beats, else — with no
+// rows at all — the fixed engineering buffer below. The grid is anchored once on
+// the real published rows and never truncated at an arbitrary horizon: a train
+// beyond the last board reading keeps its own beat at the line's measured
+// headway, so successive services are not pushed further and further apart. Those
+// times are estimates and are shown with a "~" so they can never be read as published.
 //
 // Pure functions: no DOM and no app state, so tools/validate_model.mjs can
 // assert them offline.
@@ -23,18 +27,12 @@
 // Driver change of end plus walking the platform: our own engineering estimate,
 // used only as a floor. Not an MTR-published figure (docs/ALGORITHM.md).
 export const TURN_MIN_SEC = 120
-// A board only shows a few minutes ahead, and lib/mtr-feed.js drops readings
-// older than 180 s, so nothing published can be trusted beyond this window.
-export const SCHED_HORIZON_MS = 300_000
 // A station-to-station gap smaller than this dwell is physically impossible.
 export const DWELL_SEC = 30
 // Headways outside this range are not a service cadence: 60 s is tighter than
 // the line ever runs, 900 s is a gap between trains rather than a beat.
 const CADENCE_MIN_SEC = 60
 const CADENCE_MAX_SEC = 900
-// The last published departure may be this many headways before the wanted
-// time; beyond that the platform has moved on to something else.
-const CADENCE_STALE = 3
 
 // Millisecond clock -> "HH:MM" in Hong Kong time (the whole app is HKT).
 export function hhmm(ms) {
@@ -100,112 +98,152 @@ function median(values) {
   return sorted.length ? sorted[sorted.length >> 1] : null
 }
 
-// The first departure on the opposite platform after the train has turned round,
-// allocated 1-to-1 in FIFO arrival order at the terminus so earlier-arrived
-// and earlier-approaching trains (plus trains already waiting on the opposite
-// platform) claim earlier slots and two trains never collide on one departure.
+// The first departure on the opposite platform after the train has turned round.
 //
-// tier 1 (board):   a published board time at that platform at or after the
-//                   earliest possible release; the feed says when it leaves.
-// tier 2 (cadence): the platform's own measured spacing between published
-//                   departures, stepped forward from its last one.
-// tier 3 (model):   no usable train on that platform (last service has gone, or
-//                   the board is withheld) — the buffer alone, or nothing.
+// A terminus board only reaches a few minutes ahead, so most turnarounds have to
+// be estimated past the published rows. Rather than truncate usable services at
+// an arbitrary horizon — or slide the anchor forward so every successive train
+// is pushed one more synthetic headway (which is what produced 15–90 minute
+// "waits" for trains that really turn in a couple) — the opposite platform is
+// modelled as a DEPARTURE GRID anchored once on its real published rows:
+//
+//   board:    a published departure clock at or after the earliest possible
+//             release, used directly. The feed says when that train leaves.
+//   cadence:  past the LAST published clock, the platform's own measured spacing
+//             (line-wide headway when the board is too thin to show one), stepped
+//             forward in whole beats until it clears the wanted time.
+//   model:    no rows at all on that platform, but the line still measures a
+//             cadence — commit to the release buffer itself.
+//
+// Trains are booked strictly 1-to-1 in FIFO arrival order. Every opposite-platform
+// train already idling keeps its own slot, each arriving train takes the earliest
+// still-free slot at or after its arrival plus the turnaround buffer, and every
+// booking is at least MIN_SLOT_MS after the previous one. So no slot is
+// double-booked, no two trains collide on one departure, and nothing drifts the
+// grid anchor itself — the wait stays within one cadence of the public buffer.
+const MIN_SLOT_MS = 30_000
+
 function returnLeg(run, term, arriveTerm, ctx, now) {
   const opp = sideOf(ctx.model, term, term === "WKS" ? "TUM" : "WKS")
-  // Only a reading from the current pass can anchor a departure: a board older
-  // than its own horizon no longer says anything about what leaves next.
-  const horizon = Math.max(ctx.newestAt ?? 0, now - 20_000) + SCHED_HORIZON_MS
   const rows = (ctx.observations ?? []).filter((o) => {
     if (o.station !== term || !Number.isFinite(o.dueAt)) return false
     return sideOf(ctx.model, term, o.dest) === opp
   })
 
-  // Deduplicate opposite-platform departures within 5 s.
+  // Published opposite-platform departures, deduplicated to at least 5 s apart.
   const rawDeps = rows.map((o) => ctx.model.boardDueMs(o)).filter(Number.isFinite).sort((a, b) => a - b)
   const deps = []
   for (const ms of rawDeps) {
     if (!deps.length || ms - deps[deps.length - 1] >= 5_000) deps.push(ms)
   }
 
-  // Opposite-platform trains already in "wait" at this terminus already occupy
-  // their own departure slots; incoming trains must not steal them.
-  const usedSlots = new Set()
+  // Cadence is the platform's own spacing between published departures; when the
+  // board is too thin to show one, the line-wide measured headway stands in.
+  // A terminus can only turn round trains the line keeps feeding it, so its own
+  // board (which may only list the first couple of services) is never allowed to
+  // read sparser than that through headway — otherwise a queue of real trains
+  // each waiting "one platform beat" drifts into a phantom 15–90 minute layover.
+  // Outside a service cadence there is no grid to extend.
+  const gaps = deps.slice(1).map((v, i) => (v - deps[i]) / 1000)
+  const lineHwSec = ctx.measured?.[opp] ?? null
+  let step = median(gaps)
+  if (!step || step < CADENCE_MIN_SEC || step > CADENCE_MAX_SEC) step = lineHwSec
+  if (Number.isFinite(lineHwSec) && lineHwSec >= CADENCE_MIN_SEC && step > lineHwSec) step = lineHwSec
+  const cadenceMs = step && step >= CADENCE_MIN_SEC && step <= CADENCE_MAX_SEC ? step * 1000 : null
+
+  // Trains already sitting on a departure platform at this terminus occupy their
+  // own beat. A wait train that the feed can place against a published row keeps
+  // that row; one the board has not listed yet still takes the earliest beat at
+  // or after its own release, so it is booked as a real occupant in EVERY call.
+  // Without this the idling train is invisible to an inbound train's queue and
+  // both are handed the same departure minute (the slot-collision red line).
+  const used = new Set()
+  const idle = []
   for (const r of ctx.runs ?? []) {
-    if (r.pos?.phase === "wait" && r.pos.from === term && r.dir === opp) {
-      const depMs = now + (r.pos.secsToNext ?? 0) * 1000
-      let bestIdx = -1
-      let bestDiff = 45_000
-      deps.forEach((ms, i) => {
-        if (usedSlots.has(i)) return
-        const diff = Math.abs(ms - depMs)
-        if (diff <= bestDiff) {
-          bestDiff = diff
-          bestIdx = i
-        }
-      })
-      if (bestIdx >= 0) usedSlots.add(bestIdx)
-    }
+    if (r.pos?.phase !== "wait" || r.pos.from !== term) continue
+    const depMs = now + (r.pos.secsToNext ?? 0) * 1000
+    let best = -1
+    let bestDiff = 45_000
+    deps.forEach((ms, i) => {
+      if (used.has(i)) return
+      const diff = Math.abs(ms - depMs)
+      if (diff <= bestDiff) { bestDiff = diff; best = i }
+    })
+    if (best >= 0) used.add(best)
+    else idle.push(depMs)
+  }
+  // A waiting train the board has not listed yet is still physically present and
+  // will clear on its own beat. Book that beat as an occupied (virtual) row so an
+  // inbound train cannot be handed the same departure minute, without pulling the
+  // idling train into the arrival FIFO (which would delay the inbound queue).
+  if (idle.length) {
+    const idleSet = new Set(idle)
+    for (const ms of idle) deps.push(ms)
+    deps.sort((a, b) => a - b)
+    deps.forEach((ms, i) => { if (idleSet.has(ms)) used.add(i) })
   }
 
-  // Build FIFO arrival queue for this terminus: all arrived trains at term
-  // (excluding trains already in "wait" there) and all trains heading to term.
+  // FIFO queue of everything that turns at this terminus: this train plus every
+  // other train bound for it, ordered by when it becomes available.
   const queue = []
   const seenIds = new Set()
-  const addCandidate = (r, arrMs) => {
-    if (!Number.isFinite(arrMs) || seenIds.has(r.id)) return
-    seenIds.add(r.id)
-    queue.push({ id: r.id, arr: arrMs })
+  const addCandidate = (id, arrMs) => {
+    if (!Number.isFinite(arrMs) || seenIds.has(id)) return
+    seenIds.add(id)
+    queue.push({ id, arr: arrMs })
   }
-  addCandidate(run, arriveTerm)
+  addCandidate(run.id, arriveTerm)
   for (const r of ctx.runs ?? []) {
     if (r.id === run.id || r.dest !== term) continue
     if (r.pos?.phase === "wait" && r.pos.from === term) continue
     if (r.pos?.phase === "arrived" && r.pos.from === term) {
-      addCandidate(r, Number.isFinite(r.arrivedAt) ? r.arrivedAt : now)
+      addCandidate(r.id, Number.isFinite(r.arrivedAt) ? r.arrivedAt : now)
       continue
     }
     const leg = outwardLeg(r, ctx)
     const last = leg[leg.length - 1]
-    if (last && Number.isFinite(last.at)) addCandidate(r, last.at)
+    if (last && Number.isFinite(last.at)) addCandidate(r.id, last.at)
   }
-  queue.sort((a, b) => (a.arr - b.arr) || (String(a.id) < String(b.id) ? -1 : String(a.id) > String(b.id) ? 1 : 0))
+  queue.sort((a, b) => (a.arr - b.arr) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
 
-  const gaps = deps.slice(1).map((v, i) => (v - deps[i]) / 1000)
-  let step = median(gaps)
-  if (!step || step < CADENCE_MIN_SEC || step > CADENCE_MAX_SEC) step = ctx.measured?.[opp] ?? null
-  const validStep = step && step >= CADENCE_MIN_SEC && step <= CADENCE_MAX_SEC ? step : null
+  // Earliest free slot at or after `lo`. A real published departure is used
+  // directly, but only when it lands within one cadence of this train's earliest
+  // release: the terminus board lists several services ahead, and a row further
+  // out belongs to a later train, not to the one that just walked in. Taking it
+  // anyway is exactly what invented long "turnarounds" for trains that really
+  // leave a couple of minutes after arriving. Past the usable rows the grid steps
+  // in whole beats from the LAST published clock; the anchor never advances with
+  // the bookings, so a long queue cannot drift.
+  const boardTol = cadenceMs ?? Infinity
+  const firstSlot = (lo) => {
+    for (let i = 0; i < deps.length; i += 1) {
+      if (!used.has(i) && deps[i] >= lo && deps[i] - lo <= boardTol) return { leave: deps[i], source: "board", take: () => used.add(i) }
+    }
+    if (cadenceMs == null) return null
+    if (deps.length) {
+      const anchor = deps[deps.length - 1]
+      const hops = Math.max(1, Math.ceil((lo - anchor) / cadenceMs))
+      const grid = anchor + hops * cadenceMs
+      // Only honour the published rhythm when its next beat lands within one
+      // headway of this train's earliest-departable time. A beat further out is
+      // a gap in the service, not this stock turning round, so committing the
+      // turnaround itself (no invented 15–30 min layover) is the honest floor.
+      if (grid - lo <= cadenceMs) return { leave: grid, source: "cadence", take: () => {} }
+      return { leave: lo, source: "model", take: () => {} }
+    }
+    return { leave: lo, source: "model", take: () => {} }
+  }
 
   let lastAssigned = -Infinity
   for (const q of queue) {
     const want = q.arr + TURN_MIN_SEC * 1000
-    let leave = null
-    let returnSource = "none"
-
-    const boardIdx = deps.findIndex((ms, i) => !usedSlots.has(i) && ms >= want && ms <= horizon && ms > lastAssigned + 30_000)
-    if (boardIdx >= 0) {
-      usedSlots.add(boardIdx)
-      leave = deps[boardIdx]
-      returnSource = "board"
-    } else if (validStep && deps.length) {
-      const anchor = Math.max(lastAssigned > 0 ? lastAssigned : -Infinity, deps[deps.length - 1])
-      const minNeeded = Math.max(want, lastAssigned > 0 ? lastAssigned + validStep * 1000 : want)
-      const hops = Math.max(1, Math.ceil((minNeeded - anchor) / 1000 / validStep))
-      if (hops <= CADENCE_STALE || lastAssigned > 0) {
-        leave = Math.max(minNeeded, anchor + hops * validStep * 1000)
-        returnSource = "cadence"
-      }
-    } else if (validStep) {
-      leave = Math.max(want, lastAssigned > 0 ? lastAssigned + validStep * 1000 : want)
-      returnSource = "model"
-    }
-
-    if (leave != null) lastAssigned = leave
+    const slot = firstSlot(Math.max(want, lastAssigned + MIN_SLOT_MS))
+    if (slot) { slot.take(); lastAssigned = slot.leave }
     if (q.id === run.id) {
       return {
-        leave,
-        returnSource,
-        turnSec: leave != null ? (leave - q.arr) / 1000 : null,
+        leave: slot?.leave ?? null,
+        returnSource: slot?.source ?? "none",
+        turnSec: slot ? (slot.leave - q.arr) / 1000 : null,
       }
     }
   }
