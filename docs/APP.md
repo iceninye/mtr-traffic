@@ -7,7 +7,7 @@
 ```
 mtr-traffic/
 ├── index.html                 # 單頁入口（防閃白主題預載、頁首工具列、警訊列、SVG 動態圖、頁尾）
-├── sw.js                      # Service Worker（mtr-traffic-shell-v12，網絡優先＋3 秒快取後備，只快取同 origins 檔案）
+├── sw.js                      # Service Worker（mtr-traffic-shell-v13，網絡優先＋3 秒快取後備，只快取同 origins 檔案）
 ├── site.webmanifest           # PWA 設定
 ├── wrangler.jsonc             # Cloudflare Workers Static Assets 設定
 ├── assets/
@@ -36,6 +36,8 @@ mtr-traffic/
 │   └── config.json            # 可選 feedProxy URL（預設空字串）
 ├── worker/                    # 可選 Cloudflare Worker（合併 27 站 API 請求）
 └── tools/                     # 資料建置與靜態／模型／API 驗證腳本
+    ├── audit-replay.mjs       # 黃金考卷離線重放審計（5 大物理紅線）
+    └── fixtures/              # 公開 API 錄影考卷（只作 CI 離線測試，**永不**入 sw 快取）
 ```
 
 ## 頁面元件

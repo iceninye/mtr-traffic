@@ -25,6 +25,44 @@ jobs:
           node tools/validate_model.mjs
           node tools/validate_feed_errors.mjs
           node tools/validate_proxy.mjs
+      # The golden fixtures are recorded public-API feeds used ONLY as an offline
+      # test corpus. They must never be added to the browser precache, or the
+      # service worker would ship megabytes of raw recordings to every visitor.
+      - name: Fixtures stay out of the service-worker cache
+        run: |
+          if grep -q "tools/fixtures" sw.js; then
+            echo "FAIL: tools/fixtures leaked into the sw.js precache"; exit 1
+          fi
+          echo "fixtures excluded from sw cache OK"
+      # Replays the eight golden fixtures through the live estimator/tracker/scheduler.
+      # Two floors are absolute: zero phantom stop-dots, and zero terminus turnaround
+      # faults of either kind (over-long dwell or two trains given one platform slot).
+      # The other three are counted per 797 replayed rounds and gated as ceilings, so a
+      # change that trades a mid-line disappearance for a phantom stop fails here.
+      - name: Replay audit on golden fixtures
+        run: |
+          node tools/audit-replay.mjs tools/fixtures/ --max-samples 0
+          node tools/audit-replay.mjs tools/fixtures/ --json > /tmp/audit.json
+          node -e '
+            const a = require("/tmp/audit.json");
+            const bad = [];
+            if (a.stats.files !== 8) bad.push("golden corpus must be 8 fixtures, got " + a.stats.files);
+            if (a.counts.ghostStop !== 0) bad.push("ghost-stop must be 0, got " + a.counts.ghostStop);
+            if (a.counts.terminusTurnaround !== 0) bad.push("terminus turnaround faults (excess-wait and slot-collision) must be 0, got " + a.counts.terminusTurnaround);
+            const ceilings = {
+              disappearance: 20,
+              missingTrain: 8,
+              duplicateBunching: 8,
+            };
+            for (const [key, limit] of Object.entries(ceilings)) {
+              if (a.counts[key] > limit) bad.push(key + " must stay <= " + limit + ", got " + a.counts[key]);
+            }
+            if (a.totalViolations > 36) bad.push("total violations must stay <= 36, got " + a.totalViolations);
+            if (bad.length) { console.error(bad.join("\n")); process.exit(1); }
+            console.log("replay gates OK: 8 fixtures, ghost-stop=0, terminus=0, " +
+              "disappearance=" + a.counts.disappearance + "/20, missing=" + a.counts.missingTrain + "/8, " +
+              "bunching=" + a.counts.duplicateBunching + "/8, total=" + a.totalViolations + "/36");
+          '
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
