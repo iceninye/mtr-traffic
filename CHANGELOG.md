@@ -4,29 +4,29 @@
 
 ## [0.5.4] - 2026-12-16
 
-喺 Mac mini 全量 60 小時（9,376 輪）審計暴露嘅四個結構性源頭逐一重写：定位、貼尾合併同總站格位。黃金考卷同時由 6 段擴充至 **8 段**（新增 `mon-rampup-06.jsonl.gz`、`mon-evening-21.jsonl.gz` 兩段最嚴重嘅過渡時段），本地單程重放共 **797 輪**。
+喺 Mac mini 全量 60 小時（9,376 輪）審計暴露嘅四個結構性源頭逐一重寫：定位、貼尾合併同總站格位。黃金考卷同時由 6 段擴充至 **8 段**（新增 `mon-rampup-06.jsonl.gz`、`mon-evening-21.jsonl.gz` 兩段最嚴重嘅過渡時段），本地單程重放共 **797 輪**。
 
 ### 考卷與基線
 - **基線（HEAD，8 段合併重放）**：中途突消失 **190**、漏畫實車 **202**、幽靈停站 **0**、同向貼尾重複 **7**、兩端總站折返異常 **1,039**，合計 **1,438**。
-- **本轮结果**：**15 / 5 / 0 / 6 / 0**，合計 **26**（−98.2%）。幽靈停站紅線全程維持 **0**，`isGhostRun` 嘅定義冇鬆動過。
+- **本輪結果**：**15 / 5 / 0 / 6 / 0**，合計 **26**（−98.2%）。幽靈停站紅線全程維持 **0**，`isGhostRun` 嘅定義冇鬆動過。
 
 ### Step 1：看板分鐘定位（[lib/tml-motion.js](lib/tml-motion.js)）
-- **`nearestNose()`／`nosePlan()`**：每輪為每架車搵佢**自己最接近此刻嘅公開月台分鐘**（只採本輪新鮮讀數 `FRESH_EVIDENCE_MS` 以內），前後兩個方向都改時鐘——向前嘅追赶上限 `NOSE_ADVANCE_MAX_MS = 150s`，並由 `nosePlan()` 前排優先領取，一個月台分鐘只歸一架車；**領取前已經檢查安全間距**，唔准任何一分鐘將車貼到同方向前車 `SAFE_SPACING_KM` 以內（總站月台除外）。佈局事後先拉開就會強迫倒車，所以判據放喺領格之前。
+- **`nearestNose()`／`nosePlan()`**：每輪為每架車搵佢**自己最接近此刻嘅公開月台分鐘**（只採本輪新鮮讀數 `FRESH_EVIDENCE_MS` 以內），前後兩個方向都改時鐘——向前追趕嘅上限 `NOSE_ADVANCE_MAX_MS = 150s`，並由 `nosePlan()` 前排優先領取，一個月台分鐘只歸一架車；**領取前已經檢查安全間距**，唔准任何一分鐘將車貼到同方向前車 `SAFE_SPACING_KM` 以內（總站月台除外）。佈局事後先拉開就會強迫倒車，所以判據放喺領格之前。
 - **落點置於停站正中**：`ttnt = 0` 代表車喺月台上，時鐘設喺 `cum + DWELL_SEC / 2`，唔再企喺「段／站」接縫——接縫會畀模型畫成仲未入站嘅箭嘴，相位錯，而且繞過所有檢查泊站圓點嘅規則。
 - **`retreatToBoard()`：否決落點，唔刪身份**：舊行為係幽靈檢查一觸發就將成架車由 `runs` 拎走，正正係「中途突消失」嘅發動機（全量審計 576 次入面好大一部分咁黎）。依家以 15 秒步長、最長 150 秒退回一個新板唔反對嘅落點；撤離額外適用較嚴嘅規則——唔單止唔准泊喺新板讀 `≥ 3` 分鐘嘅空月台，連喺嗰個月台讀空期間把箭嘴插入都唔准。兩輪掃描（先嚴格、後用共用幽靈規則）保證一次壞擬合唔會再令車蒸發。
-- **尾段與中途單格起載（`singleReadingCounts()`）**：驶入總站前最後三個站（`TSH/HEO/MOS → WKS`、`TIS/SIH → TUM`）同一個讀到 `ttnt = 0` 嘅中途站單筆新證，皆准單獨起載／續蹤；但起載同改鐘一律受**本輪最接近嘅公開月台分鐘封頂**（`update()` 取 `max(fit.t0, nose.t0)`），所以過舊或被整分鐘截斷嘅讀數唔會將實車拉到新板證明係空嘅月台。呢一改動將烏溪沙尾三站嘅漏畫徹底歸零（基線 HEO 50／MOS 30／TSH 26 → 0）。
+- **尾段與中途單格起載（`singleReadingCounts()`）**：駛入總站前最後三個站（`TSH/HEO/MOS → WKS`、`TIS/SIH → TUM`）同一個讀到 `ttnt = 0` 嘅中途站單筆新證，皆准單獨起載／續蹤；但起載同改鐘一律受**本輪最接近嘅公開月台分鐘封頂**（`update()` 取 `max(fit.t0, nose.t0)`），所以過舊或被整分鐘截斷嘅讀數唔會將實車拉到新板證明係空嘅月台。呢一改動將烏溪沙尾三站嘅漏畫徹底歸零（基線 HEO 50／MOS 30／TSH 26 → 0）。
 - **月台鎖定放行條件修正**：下一站嗰格鐘點要比該段通行時間再少過一個停站時長（`nextRemSec < runSec - DWELL_SEC`）先算「已經離站」；淨係「而家走啱啱趕切」屬於鐘點追緊、唔係車喺郁，唔可以因此取消一個新板仍然讀 `ttnt = 0` 嘅月台。車正泊緊新板確認嘅月台時，同一個月台嘅分鐘亦唔再改佢嘅時鐘。
 
 ### Step 2：同向貼尾物理硬合併（[lib/tml-motion.js](lib/tml-motion.js)）
-- **`TRAIN_LEN_KM = 0.15`**：八卡電動列車接近接近兩百米鋼，同方向兩條鏈嘅落點距少過一架車身就係同一架車被拆開——即使用公開格相差幾分鐘、甚至板只列 `2.0 m`（ 星期一尖峰 `gap = 0.000 km` 嗰類）都直接合併，保留較資深 ID。
+- **`TRAIN_LEN_KM = 0.15`**：八卡電動列車車身約一百五十米，同方向兩條鏈嘅落點距少過一架車身就係同一架車被拆開——即使用公開格相差幾分鐘、甚至板只列 `2.0 m`（星期一尖峰 `gap = 0.000 km` 嗰類）都直接合併，保留較資深 ID。
 - **但唔准用防貼尾鉗位本身作為證據**：鉗位會將真跟車停喺 `SAFE_SPACING_KM` 邊緣，該帶（0.15–0.25 km）要合併必須另外滿足「同輪冇共站相差 ≥ 45 秒嘅兩班鐵證」（`distinctBoardProof`），否則會誤殺真車——驗證器嘅「單次漏讀兩車都要存活」場景正正就係踩喺呢條線上反映出來。
 
 ### Step 3：總站 FIFO 同出發格位（[assets/train-schedule.js](assets/train-schedule.js)）
-- **`wait@term` 同 inbound 格位統一經同一個 `outwardLeg()` 佔格機制**，彻底消除撞格；`firstSlot(lo, want)` 配 `grid - want <= beatMs` 與 `MAX_GRID_BEATS = 4` 約束外推步數，消除過長等待。
+- **`wait@term` 同 inbound 格位統一經同一個 `outwardLeg()` 佔格機制**，徹底消除撞格；`firstSlot(lo, want)` 配 `grid - want <= beatMs` 與 `MAX_GRID_BEATS = 4` 約束外推步數，消除過長等待。
 - **量度**：兩端總站折返異常 **1,039 → 0**，WKS 與 TUM 嘅 `excess-wait` 同 `slot-collision` **皆為 0**（基線 wait 446/548、clash 27/18）。
 
 ### CI 閘門、快取與文件
-- **`audit-replay` 閘門升級**（[.github/workflows/test.yml](.github/workflows/test.yml)）：斷言考卷為 8 段；幽靈停站 = 0 維持絕對紅線；總站折返改為**同時閘住 `excess-wait` 與 `slot-collision`**（即 `counts.terminusTurnaround === 0`）；新增三项回歸上限——中途突消失 ≤ 20、漏畫實車 ≤ 8、同向貼尾重複 ≤ 8、總量 ≤ 36，防止任何「用消失換幽靈」嘅零碎改動。
+- **`audit-replay` 閘門升級**（[.github/workflows/test.yml](.github/workflows/test.yml)）：斷言考卷為 8 段；幽靈停站 = 0 維持絕對紅線；總站折返改為**同時閘住 `excess-wait` 與 `slot-collision`**（即 `counts.terminusTurnaround === 0`）；新增三項回歸上限——中途突消失 ≤ 20、漏畫實車 ≤ 8、同向貼尾重複 ≤ 8、總量 ≤ 36，防止任何「用消失換幽靈」嘅零碎改動。
 - **Service Worker 升至 `v13` 與版本 `0.5.4`**（[sw.js](sw.js)、[tools/validate_sw.mjs](tools/validate_sw.mjs)、[assets/app.js](assets/app.js)、[docs/APP.md](docs/APP.md)）。
 - **文件同步**（[docs/ALGORITHM.md](docs/ALGORITHM.md)）：第 4 節補寫看板分鐘定位（`nearestNose`／`nosePlan`／`retreatToBoard`）、車身長度硬合併判據、尾段單格起載與月台鎖定放行條件。
 
