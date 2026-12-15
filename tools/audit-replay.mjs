@@ -106,6 +106,62 @@ function expandInputs(inputs) {
   return files
 }
 
+// A recording set is a handful of independent sessions, not one timeline. The
+// directory walk above sorts by NAME, which is not the ORDER the clocks ran in
+// (sat-offpeak starts ~2 days before mon-pm-peak). Feeding them in name order
+// makes the timestamp jump backwards between files, and because the loop below
+// clamps non-increasing times up to prevNow + 1, a whole earlier session gets
+// replayed as a single stuck instant — the tracker never resets and reports
+// phantom duplicates. Read each file's first record and run them in clock order.
+function recordTime(record) {
+  if (!record || typeof record !== "object") return Number.NaN
+  return Number.isFinite(record.recordedAt) ? record.recordedAt : Date.parse(record.observedAt ?? "")
+}
+
+function peekStartTime(filePath) {
+  return new Promise((resolvePromise, rejectPromise) => {
+    const raw = createReadStream(filePath)
+    const stream = filePath.endsWith(".gz") ? raw.pipe(createGunzip()) : raw
+    const rl = createInterface({ input: stream, crlfDelay: Infinity })
+    let settled = false
+    const finish = (value) => {
+      if (settled) return
+      settled = true
+      rl.close()
+      stream.destroy?.()
+      raw.destroy?.()
+      resolvePromise(value)
+    }
+    rl.on("line", (line) => {
+      const trimmed = line.trim()
+      if (!trimmed) return
+      let record
+      try {
+        record = JSON.parse(trimmed)
+      } catch (err) {
+        return finish(Number.NaN)
+      }
+      const ms = recordTime(record)
+      if (Number.isFinite(ms)) finish(ms)
+    })
+    rl.on("close", () => finish(Number.NaN))
+    rl.on("error", (err) => {
+      if (!settled) {
+        settled = true
+        rejectPromise(err)
+      }
+    })
+  })
+}
+
+async function orderByStartTime(files) {
+  const timed = []
+  for (const filePath of files) timed.push({ filePath, start: await peekStartTime(filePath) })
+  timed.sort((a, b) => (Number.isFinite(a.start) ? a.start : Number.POSITIVE_INFINITY)
+    - (Number.isFinite(b.start) ? b.start : Number.POSITIVE_INFINITY))
+  return timed.map((entry) => entry.filePath)
+}
+
 async function* readRecords(filePath) {
   const raw = createReadStream(filePath)
   const stream = filePath.endsWith(".gz") ? raw.pipe(createGunzip()) : raw
@@ -182,7 +238,7 @@ async function main() {
 
   let files
   try {
-    files = expandInputs(opts.inputs)
+    files = await orderByStartTime(expandInputs(opts.inputs))
   } catch (err) {
     console.error(`Error reading input path: ${err.message}`)
     process.exit(1)
@@ -214,6 +270,7 @@ async function main() {
     failedPasses: 0,
     noticePasses: 0,
     sessionGaps: 0,
+    fileResets: 0,
     firstAt: null,
     lastAt: null,
     visibleSum: 0,
@@ -235,28 +292,42 @@ async function main() {
     terminusTurnaround: [],
   }
 
+  let prevRaw = null
   for (const filePath of files) {
+    let firstInFile = true
     for await (const record of readRecords(filePath)) {
       stats.totalPasses += 1
-      let now = Number.isFinite(record.recordedAt)
-        ? record.recordedAt
-        : Date.parse(record.observedAt ?? "")
-      if (!Number.isFinite(now)) {
+      const raw = recordTime(record)
+      if (!Number.isFinite(raw)) {
         stats.failedPasses += 1
         continue
       }
-      if (prevNow != null && now <= prevNow) now = prevNow + 1
-      if (stats.firstAt == null) stats.firstAt = now
-      stats.lastAt = now
 
-      if (prevNow != null && now - prevNow > SESSION_GAP_MS) {
-        stats.sessionGaps += 1
+      // Reset the shared tracker at every file boundary and whenever the real
+      // recorded clock jumps more than SESSION_GAP_MS in EITHER direction. The
+      // previous forward-only test ran on the clamped `now`, so a backwards
+      // session hand-off slipped through unreset (see expandInputs above).
+      const gap = prevRaw != null && Math.abs(raw - prevRaw) > SESSION_GAP_MS
+      if (firstInFile || gap) {
         edgeTracker.clear()
         tracker.clear()
         measured = { UP: null, DOWN: null }
         prevVisible = new Map()
         vanished = []
+        prevNow = null
+        if (firstInFile) {
+          if (prevRaw != null) stats.fileResets += 1
+        } else {
+          stats.sessionGaps += 1
+        }
       }
+      firstInFile = false
+
+      let now = raw
+      if (prevNow != null && now <= prevNow) now = prevNow + 1
+      if (stats.firstAt == null) stats.firstAt = now
+      stats.lastAt = now
+      prevRaw = raw
       prevNow = now
 
       if (record.notice) {
@@ -570,7 +641,7 @@ async function main() {
     console.log("TML Replay Audit — 5 Physical Invariants")
     console.log("================================================================")
     console.log(`Files      : ${stats.files} file(s)`)
-    console.log(`Passes     : ${stats.totalPasses} total (${stats.okPasses} ok, ${stats.failedPasses} failed, ${stats.noticePasses} notice, ${stats.sessionGaps} session gaps)`)
+    console.log(`Passes     : ${stats.totalPasses} total (${stats.okPasses} ok, ${stats.failedPasses} failed, ${stats.noticePasses} notice, ${stats.sessionGaps} session gaps, ${stats.fileResets} file resets)`)
     console.log(`Time range : ${formatHktDateTime(stats.firstAt)} -> ${formatHktDateTime(stats.lastAt)}`)
     console.log(`Avg visible: ${stats.okPasses ? (stats.visibleSum / stats.okPasses).toFixed(1) : "0.0"} trains/pass`)
     console.log(`Headway UP : min / avg / max = ${formatHwStat(stats.headway.UP)}`)
