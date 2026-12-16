@@ -765,7 +765,12 @@ async function main() {
       for (const r of visible) {
         const p = r.pos
         if (p.phase !== "run") continue
+        // A station board never lists a train whose own destination is that station,
+        // so its silence about such a car proves nothing: the same carve-out the
+        // differential and the ghost-stop test already make.
+        if (p.to === r.dest) continue
         const nearest = freshBoardNearest.get(`${p.to}|${r.dir}`)
+        const span = spanFor(r)
         if (nearest != null && nearest >= GHOST_BOARD_MIN_TTNT && Number.isFinite(p.secsToNext) && p.secsToNext < GHOST_PREDICT_SEC) {
           findings.movingGhost.push({
             at: now,
@@ -777,7 +782,6 @@ async function main() {
           })
           continue
         }
-        const span = spanFor(r)
         const clear = progressKm(r.dir, r.km) - progressKm(r.dir, span?.loKm ?? -Infinity) > BOUNDARY_GRACE_KM
         if (span && span.proven === 0 && clear && span.visible - span.nearLo > span.slack) {
           findings.movingGhost.push({
