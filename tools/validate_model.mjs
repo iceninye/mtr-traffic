@@ -1032,6 +1032,90 @@ check(contrastRatio("#ffffff", STATION_COLORS.MEF.bg) > 3 && contrastRatio("#fff
   check(identityForward && identityForward.id, "the DOWN train the phone frames place in YUL->KSR keeps one identity")
 }
 
+/* ---------------------------------------------------------------- 2026-12-17 06:45:51 regression
+   Three structural invariants caught on a real phone at 06:45:51 HKT during morning ramp-up:
+   1. Terminus presence & no sudden pop-in: TUM DOWN 3,6 -> 2,5 -> 1,4 -> 0,3 must stage a
+      visible train at TUM (km <= 0.25) from ttnt=3 onward with continuous identity.
+   2. Visual approach stand-off: when KSR UP reads 2,5 (and LOP UP 2,4 / TIS UP 3,5), an
+      approaching UP train must stay >= 0.20 km upstream of KSR instead of overlapping its capsule.
+   3. Morning ramp-up headway: when the active half of the line has tightened to ~3.0 min while
+      the far tail still carries 6.3 min, measuredHeadways() tracks ~2.5-3.5 min (not 5.1 min).
+*/
+{
+  const m0645 = createModel(net, track)
+  const tr0645 = createTracker(m0645)
+  const ed0645 = createEdgeTracker(m0645)
+  const T0 = Date.parse("2026-12-16T22:44:51.000Z") // 06:44:51 HKT
+  const STEPS = [
+    { dt: 0,      TUM_DN: [3, 6, 9, 12], SIH_DN: [1, 4, 7, 10], TWW_UP: [0, 3, 6, 9], KSR_UP: [3, 6, 9, 12], YUL_UP: [5, 8, 11, 14] },
+    { dt: 20_000, TUM_DN: [2, 5, 8, 11], SIH_DN: [0, 4, 7, 10], TWW_UP: [2, 5, 8, 11], KSR_UP: [2, 5, 8, 11], YUL_UP: [4, 7, 10, 13] },
+    { dt: 60_000, TUM_DN: [1, 4, 7, 10], SIH_DN: [3, 6, 9, 12], TWW_UP: [2, 5, 8, 11], KSR_UP: [2, 5, 8, 11], YUL_UP: [4, 7, 10, 13] },
+    { dt: 80_000, TUM_DN: [0, 3, 6, 9],  SIH_DN: [2, 5, 8, 11], TWW_UP: [1, 4, 7, 10], KSR_UP: [2, 5, 8, 11], YUL_UP: [4, 7, 10, 13] },
+  ]
+  let stagedId = null
+  let ksrStandoffOk = true
+  const ksrKm = m0645.km("KSR")
+  const twwKm = m0645.km("TWW")
+  for (const [idx, s] of STEPS.entries()) {
+    const now = T0 + s.dt
+    const boards = []
+    const observations = []
+    const pushBoard = (station, list, dest, timeType = "A") => {
+      const trains = list.map((ttnt, i) => ({
+        dest, plat: i % 2 === 0 ? "1" : "2", seq: String(i + 1), ttnt, delay: false,
+        timeType, source: "-", scheduled: false, exactTime: "", dueAtExact: false,
+        dueAt: now + ttnt * 60_000,
+      }))
+      const existing = boards.find((b) => b.station === station)
+      if (existing) existing.trains.push(...trains)
+      else boards.push({ line: "TML", station, observedAt: now, message: "", trains })
+      for (const tr of trains) observations.push({
+        line: "TML", station, dest: tr.dest, plat: tr.plat, seq: tr.seq, ttnt: tr.ttnt, dueAt: tr.dueAt,
+        observedAt: now, fetchedAt: now, delay: false, timeType, source: "-",
+        scheduled: false, exactTime: "", dueAtExact: false, viaRacecourse: false,
+      })
+    }
+    pushBoard("TUM", s.TUM_DN, "WKS", "D")
+    pushBoard("SIH", s.SIH_DN, "WKS", "A")
+    pushBoard("TWW", s.TWW_UP, "TUM", "A")
+    pushBoard("KSR", s.KSR_UP, "TUM", "A")
+    pushBoard("YUL", s.YUL_UP, "TUM", "A")
+    const pinned = ed0645.pin(observations)
+    const fallback = pinned.length
+      ? estimateTrains(network.routes_(), pinned, network.point.bind(network)).map((t) => ({ ...t, observedAtMs: t.observedAt, dueAtMs: t.dueAt }))
+      : []
+    tr0645.update({ fallback, headwayOf: () => 180, boards }, now)
+    const shown = tr0645.frame(now)
+    const atTum = shown.filter((r) => r.dir === "DOWN" && r.km <= 0.25)
+    check(atTum.length >= 1, `06:45 step ${idx + 1} (TUM DOWN ttnt=${s.TUM_DN[0]}) has a visible car staged at TUM`)
+    if (idx === 0 && atTum.length) stagedId = atTum[0].id
+    else if (stagedId && atTum.length) {
+      check(atTum.some((r) => r.id === stagedId), `06:45 step ${idx + 1} keeps continuous staged identity ${stagedId} at TUM (no sudden pop-in)`)
+    }
+    // Any UP train approaching KSR (between TWW and KSR) when KSR UP reads nearest >= 2
+    // must stay >= 0.20 km upstream of KSR (higher km in UP direction).
+    for (const r of shown) {
+      if (r.dir === "UP" && r.pos?.phase === "run" && r.pos.to === "KSR" && r.km > ksrKm && r.km <= twwKm) {
+        if (r.km - ksrKm < 0.20 - 1e-6) ksrStandoffOk = false
+      }
+    }
+  }
+  check(ksrStandoffOk, "06:45 KSR UP (nearest>=2) keeps approaching UP trains >= 0.20 km upstream of KSR capsule")
+
+  // Bimodal morning ramp-up: 14 stations already at 3.0 min, 11 far stations still at 6.3 min.
+  const rampReadings = []
+  for (let s = 1; s < 26; s += 1) {
+    const sta = m0645.order[s]
+    const sp = s <= 14 ? 180 : 380
+    for (let k = 0; k < 4; k += 1) {
+      const m = Math.round((60 + k * sp) / 60)
+      rampReadings.push({ station: sta, dir: "DOWN", dueAt: m * 60_000, ttnt: m })
+    }
+  }
+  const rampHwMin = (measuredHeadways(rampReadings).DOWN ?? 0) / 60
+  check(rampHwMin >= 2.5 && rampHwMin <= 3.5, `06:45 morning ramp-up headway responds promptly (~2.5-3.5m, got ${rampHwMin.toFixed(2)}m)`)
+}
+
 if (failed) process.exit(1)
-console.log("✓ model ok: geometry, monotonic motion, calibration, headway, frame-rate independence, tracker identity, phone two-frame regression")
+console.log("✓ model ok: geometry, monotonic motion, calibration, headway, frame-rate independence, tracker identity, phone two-frame & 06:45 regressions")
 console.log("✓ schedule ok: 27-station readout, three-tier turn-around, short trips, contrast-checked capsules and type")

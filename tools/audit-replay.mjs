@@ -14,8 +14,12 @@
 //   8. Segment conservation the fresh adjacent-board differential proves N cars in a
 //                           span while the picture shows a different N; plus same-id
 //                           equivalent speed over the kinematic ceiling (130 km/h)
+//   9. Terminus presence    origin terminus (TUM DOWN / WKS UP) with fresh ttnt <= 2
+//                           must hold a staged car (<= 0.25 km) without sudden pop-in
+//  10. Visual standoff      a train approaching an intermediate station whose fresh
+//                           board reads nearest >= 2 must stay >= 0.20 km upstream
 //
-// Axioms 6-8 are measured from the RAW boards alone (the differential occupancy
+// Axioms 6-10 are measured from the RAW boards alone (the differential occupancy
 // proof below never reads tracker internals), so the yardstick cannot be gamed
 // by a patch inside the tracker.
 //
@@ -30,7 +34,7 @@ import { createGunzip } from "node:zlib"
 
 import { createNetwork } from "../lib/mtr-network.js"
 import { estimateTrains, setChainToleranceMs, setHopModel } from "../lib/mtr-estimate.js"
-import { createModel, measuredHeadways } from "../lib/tml-model.js"
+import { createModel, measuredHeadways, smoothHeadway } from "../lib/tml-model.js"
 import { createOccupancy, progressKm } from "../lib/mtr-occupancy.js"
 import { createEdgeTracker, createTracker, SAFE_SPACING_KM } from "../lib/tml-motion.js"
 import { buildSchedule, hhmm } from "../assets/train-schedule.js"
@@ -39,15 +43,22 @@ const here = dirname(fileURLToPath(import.meta.url))
 const root = join(here, "..")
 
 const TERMINI = new Set(["TUM", "WKS"])
+const ORIGIN_LANES = [
+  { station: "TUM", dir: "DOWN" },
+  { station: "WKS", dir: "UP" },
+]
 const HEADWAY_EMA_ALPHA = 0.35
 const FRESH_EVIDENCE_MS = 35_000
 const SESSION_GAP_MS = 180_000
 const HKT_OFFSET_MS = 8 * 3_600_000
-// Axiom 6-8 thresholds.
+// Axiom 6-10 thresholds.
 const BACKWARD_TOL_KM = 0.02
 const GHOST_PREDICT_SEC = 150
 const GHOST_BOARD_MIN_TTNT = 5
 const SPEED_CEIL_KMH = 130
+const TERMINUS_STAGE_KM = 0.25
+const TERMINUS_POPIN_GAP_MS = 45_000
+const VISUAL_STANDOFF_KM = 0.20
 // A board refreshes once a minute, so a car within roughly that much ground of a
 // station can be counted on either side of the boundary without disagreeing with
 // physics. Only cars genuinely clear of both ends of a span are counted against it.
@@ -334,6 +345,8 @@ async function main() {
   let prevVisible = new Map()
   let vanished = []
   let prevFrame = new Map()
+  let sessionPass = 0
+  let prevOriginState = new Map()
 
   const stats = {
     files: files.length,
@@ -370,6 +383,8 @@ async function main() {
     backwardJump: [],
     movingGhost: [],
     segmentConservation: [],
+    terminusPresence: [],
+    visualStandoff: [],
   }
 
   let prevRaw = null
@@ -395,6 +410,8 @@ async function main() {
         prevVisible = new Map()
         vanished = []
         prevFrame = new Map()
+        sessionPass = 0
+        prevOriginState = new Map()
         prevNow = null
         if (firstInFile) {
           if (prevRaw != null) stats.fileResets += 1
@@ -418,6 +435,8 @@ async function main() {
         prevVisible = new Map()
         vanished = []
         prevFrame = new Map()
+        sessionPass = 0
+        prevOriginState = new Map()
         continue
       }
       if (!record.ok || !Array.isArray(record.boards) || record.boards.length === 0) {
@@ -425,6 +444,7 @@ async function main() {
         continue
       }
       stats.okPasses += 1
+      sessionPass += 1
 
       const boards = record.boards
       const observations = buildObservations(record, model, now)
@@ -437,11 +457,7 @@ async function main() {
       }
       const freshHw = measuredHeadways(readings)
       for (const dir of ["UP", "DOWN"]) {
-        const prev = measured[dir]
-        const next = freshHw[dir]
-        if (!Number.isFinite(next)) measured[dir] = null
-        else if (!Number.isFinite(prev)) measured[dir] = next
-        else measured[dir] = prev + HEADWAY_EMA_ALPHA * (next - prev)
+        measured[dir] = smoothHeadway(measured[dir], freshHw[dir])
 
         if (Number.isFinite(measured[dir])) {
           const s = stats.headway[dir]
@@ -825,6 +841,79 @@ async function main() {
           })
         }
       }
+
+      // 9. Terminus presence: origin terminus (TUM DOWN / WKS UP) with fresh
+      //    ttnt <= 2 must hold a staged car (<= 0.25 km) and never suddenly pop
+      //    a car in when the previous poll (<= 45s) already had ttnt <= 3 empty.
+      for (const { station, dir } of ORIGIN_LANES) {
+        const key = `${station}|${dir}`
+        const nearest = freshBoardNearest.get(key)
+        const originKm = model.km(station)
+        const staged = visible.filter((r) => r.dir === dir && Math.abs(r.km - originKm) <= TERMINUS_STAGE_KM)
+        const hasCar = staged.length > 0
+        const prevO = prevOriginState.get(key)
+        if (sessionPass > 1 && nearest != null && nearest <= 2) {
+          if (!hasCar) {
+            findings.terminusPresence.push({
+              at: now,
+              hkt: formatHktDateTime(now),
+              station,
+              dir,
+              kind: "empty-before-depart",
+              detail: `${station} ${dir} fresh ttnt=${nearest} but no visible car within ${TERMINUS_STAGE_KM}km`,
+            })
+          } else if (
+            prevO &&
+            now - prevO.at <= TERMINUS_POPIN_GAP_MS &&
+            prevO.nearest != null &&
+            prevO.nearest <= 3 &&
+            !prevO.hasCar &&
+            staged.some((r) => !prevFrame.has(r.id) || prevO.ids.every((id) => id !== r.id))
+          ) {
+            const popped = staged.find((r) => !prevO.ids.includes(r.id)) ?? staged[0]
+            findings.terminusPresence.push({
+              at: now,
+              hkt: formatHktDateTime(now),
+              station,
+              dir,
+              kind: "sudden-popin",
+              detail: `${popped.id} popped in at ${station} ${dir} (ttnt=${nearest}) after empty prev poll (ttnt=${prevO.nearest}, dt=${((now - prevO.at) / 1000).toFixed(0)}s)`,
+            })
+          }
+        }
+        prevOriginState.set(key, {
+          at: now,
+          nearest: nearest ?? null,
+          hasCar,
+          ids: staged.map((r) => r.id),
+        })
+      }
+
+      // 10. Visual standoff: a train approaching an intermediate station whose
+      //     fresh board reads nearest >= 2 must not press within < 0.20 km
+      //     upstream of that station capsule (prevents fake-stop overlap).
+      for (const r of visible) {
+        const p = r.pos
+        if (p.phase !== "run") continue
+        const target = p.to
+        if (!target || TERMINI.has(target) || target === r.dest) continue
+        if (!freshBoardStations.has(target)) continue
+        const nearest = freshBoardNearest.get(`${target}|${r.dir}`)
+        if (nearest == null || nearest < 2) continue
+        const staKm = model.km(target)
+        if (staKm == null) continue
+        const distUpstream = progressKm(r.dir, staKm) - progressKm(r.dir, r.km)
+        if (distUpstream >= -0.02 && distUpstream < VISUAL_STANDOFF_KM) {
+          findings.visualStandoff.push({
+            at: now,
+            hkt: formatHktDateTime(now),
+            station: target,
+            dir: r.dir,
+            kind: "standoff",
+            detail: `${r.id} (run ${p.from}->${target}, dest=${r.dest}) pressed ${distUpstream.toFixed(3)}km upstream of ${target} while board nearest=${nearest}m`,
+          })
+        }
+      }
     }
   }
 
@@ -858,7 +947,7 @@ async function main() {
     }, null, 2))
   } else {
     console.log("================================================================")
-    console.log("TML Replay Audit — 8 Physical Axioms")
+    console.log("TML Replay Audit — 10 Physical Axioms")
     console.log("================================================================")
     console.log(`Files      : ${stats.files} file(s)`)
     console.log(`Passes     : ${stats.totalPasses} total (${stats.okPasses} ok, ${stats.failedPasses} failed, ${stats.noticePasses} notice, ${stats.sessionGaps} session gaps, ${stats.fileResets} file resets)`)
@@ -879,6 +968,8 @@ async function main() {
       ["backwardJump", "6. 向後倒車 (Backward Jump)"],
       ["movingGhost", "7. 區間行駛幽靈車 (Moving Ghost)"],
       ["segmentConservation", "8. 區間車數守恆 (Segment Conservation)"],
+      ["terminusPresence", "9. 總站物理在位 (Terminus Presence)"],
+      ["visualStandoff", "10. 進站距離一致 (Visual Standoff)"],
     ]
     console.log(`${"Axiom".padEnd(42)} Count  Details`)
     console.log("-".repeat(78))
