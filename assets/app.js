@@ -13,7 +13,7 @@ import { hasServiceNotice, readNotice, readSchedule } from "../lib/mtr-schedule.
 import { estimateTrains, setChainToleranceMs, setHopModel } from "../lib/mtr-estimate.js"
 import { createNetwork } from "../lib/mtr-network.js"
 import { createFeed } from "../lib/mtr-feed.js"
-import { createModel, measuredHeadways } from "../lib/tml-model.js"
+import { createModel, measuredHeadways, smoothHeadway } from "../lib/tml-model.js"
 import { createEdgeTracker, createTracker } from "../lib/tml-motion.js"
 import { createProxyFetch } from "../lib/mtr-proxy.js"
 import { STRINGS } from "./strings.js"
@@ -423,11 +423,7 @@ function placeTrains(snapshot, now) {
   }
   const fresh = measuredHeadways(readings)
   for (const dir of ["UP", "DOWN"]) {
-    const prev = state.measured[dir]
-    const next = fresh[dir]
-    if (!Number.isFinite(next)) state.measured[dir] = null
-    else if (!Number.isFinite(prev)) state.measured[dir] = next
-    else state.measured[dir] = prev + HEADWAY_EMA_ALPHA * (next - prev)
+    state.measured[dir] = smoothHeadway(state.measured[dir], fresh[dir])
   }
 
   // Tighten chaining tolerance dynamically from live headway so adjacent
@@ -503,12 +499,15 @@ function hkWeekday(ms) {
   return new Date(ms + 8 * 3_600_000).getUTCDay()
 }
 
-// The line's headway now, in seconds: the median of the two directions'
-// measured headways (either one when only one is known).
+// The line's headway now, in seconds: the mean of the two directions'
+// measured headways, or the active busy direction during directional ramp-up
+// (e.g. 06:30-07:00 when DOWN is already running 3 min while UP is still 6 min).
 function lineHeadway() {
   const values = [state.measured?.UP, state.measured?.DOWN].filter((v) => Number.isFinite(v) && v > 0).sort((a, b) => a - b)
   if (!values.length) return null
-  return values.length === 1 ? values[0] : (values[0] + values[1]) / 2
+  if (values.length === 1) return values[0]
+  if (values[0] <= BUSY_HEADWAY_MIN * 60 && values[1] - values[0] > 90) return values[0]
+  return (values[0] + values[1]) / 2
 }
 
 function paintClock() {
