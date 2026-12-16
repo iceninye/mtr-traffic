@@ -63,18 +63,18 @@ jobs:
               missingTrain: 12,
               duplicateBunching: 12,
               movingGhost: 30,
-              segmentConservation: 350,
+              segmentConservation: 120,
             };
             for (const [key, limit] of Object.entries(ceilings)) {
               if (a.counts[key] > limit) bad.push(key + " must stay <= " + limit + ", got " + a.counts[key]);
             }
-            if (a.totalViolations > 420) bad.push("total violations must stay <= 420, got " + a.totalViolations);
+            if (a.totalViolations > 180) bad.push("total violations must stay <= 180, got " + a.totalViolations);
             if (bad.length) { console.error(bad.join("\n")); process.exit(1); }
             console.log("eight-axiom gate OK: 8 fixtures / " + a.stats.totalPasses + " rounds, " +
               "ghostStop=0 backwardJump=0 terminus=0, disappearance=" + a.counts.disappearance + "/12, " +
               "missingTrain=" + a.counts.missingTrain + "/12, bunching=" + a.counts.duplicateBunching + "/12, " +
-              "movingGhost=" + a.counts.movingGhost + "/30, conservation=" + a.counts.segmentConservation + "/350, " +
-              "total=" + a.totalViolations + "/420");
+              "movingGhost=" + a.counts.movingGhost + "/30, conservation=" + a.counts.segmentConservation + "/120, " +
+              "total=" + a.totalViolations + "/180");
           '
       - uses: actions/setup-python@v5
         with:
