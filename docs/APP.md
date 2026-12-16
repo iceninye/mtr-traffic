@@ -7,7 +7,7 @@
 ```
 mtr-traffic/
 ├── index.html                 # 單頁入口（防閃白主題預載、頁首工具列、警訊列、SVG 動態圖、頁尾）
-├── sw.js                      # Service Worker（mtr-traffic-shell-v13，網絡優先＋3 秒快取後備，只快取同 origins 檔案）
+├── sw.js                      # Service Worker（mtr-traffic-shell-v14，網絡優先＋3 秒快取後備，只快取同 origins 檔案）
 ├── site.webmanifest           # PWA 設定
 ├── wrangler.jsonc             # Cloudflare Workers Static Assets 設定
 ├── assets/
@@ -24,11 +24,12 @@ mtr-traffic/
 ├── lib/
 │   ├── mtr-network.js         # 27 站與兩方向 route 查詢
 │   ├── mtr-schedule.js        # 解析港鐵 API JSON 與停駛通告
-│   ├── mtr-estimate.js        # 跨站串連與 setHopModel 掛鉤
+│   ├── mtr-estimate.js        # 跨站串連與 setHopModel 掛鉤（淨係供追蹤核心作候選鏈）
+│   ├── mtr-occupancy.js       # 觀測層：相鄰看板差分、區間鎖定多站定位、保序動態規劃與線鐘
 │   ├── mtr-feed.js            # 輪詢排程與錯誤／降級分類
 │   ├── mtr-proxy.js           # 可選邊緣代理 client（30 秒熔斷後直連 data.gov.hk）
 │   ├── tml-model.js           # 公開數據行車模型、線上學習與 measuredHeadways
-│   └── tml-motion.js          # 跨快照追蹤與 120 Hz 彈簧平滑
+│   └── tml-motion.js          # 物理狀態引擎（觀測／配對／運動三層）與 60 fps 繪製
 ├── data/
 │   ├── tml-network.json       # 27 站座標與 route（MIT）
 │   ├── tml-track.json         # OSM 站距（ODbL）
@@ -36,7 +37,7 @@ mtr-traffic/
 │   └── config.json            # 可選 feedProxy URL（預設空字串）
 ├── worker/                    # 可選 Cloudflare Worker（合併 27 站 API 請求）
 └── tools/                     # 資料建置與靜態／模型／API 驗證腳本
-    ├── audit-replay.mjs       # 黃金考卷離線重放審計（5 大物理紅線）
+    ├── audit-replay.mjs       # 黃金考卷離線重放審計（8 條物理公理）
     └── fixtures/              # 公開 API 錄影考卷（只作 CI 離線測試，**永不**入 sw 快取）
 ```
 

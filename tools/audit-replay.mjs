@@ -2,12 +2,22 @@
 //
 // Feeds recorded open-data passes sequentially into the live pipeline
 // (measuredHeadways -> setChainToleranceMs -> edgeTracker -> estimateTrains ->
-// tracker -> model.learn -> buildSchedule) and checks five physical invariants:
+// tracker -> model.learn -> buildSchedule) and checks eight physical axioms:
 //   1. Disappearance        non-terminal train vanishes then reappears <= 60 s nearby
 //   2. Missing train        fresh board reads ttnt 0 or 1 with no visible car nearby
 //   3. Ghost stop           fresh board reads nearest >= 3 at a parked intermediate dot
 //   4. Duplicate bunching   same-dir mainline pair < 0.5 km while board gap >= 3 min (or < SAFE_SPACING_KM)
 //   5. Terminus turnaround  excess wait (> max(12m, 2.2*hw)) or colliding ~HH:MM slots at WKS/TUM
+//   6. Backward jump        same run id loses ground between adjacent rounds (d km < -0.02)
+//   7. Moving ghost         a running car sits in a segment the fresh boards prove
+//                           empty, or races a board that says the next train is >= 5 min out
+//   8. Segment conservation the fresh adjacent-board differential proves N cars in a
+//                           span while the picture shows a different N; plus same-id
+//                           equivalent speed over the kinematic ceiling (130 km/h)
+//
+// Axioms 6-8 are measured from the RAW boards alone (the differential occupancy
+// proof below never reads tracker internals), so the yardstick cannot be gamed
+// by a patch inside the tracker.
 //
 // Usage:
 //   node tools/audit-replay.mjs <file-or-dir...> [--json] [--max-samples 15] [--fail-on-violation]
@@ -21,6 +31,7 @@ import { createGunzip } from "node:zlib"
 import { createNetwork } from "../lib/mtr-network.js"
 import { estimateTrains, setChainToleranceMs, setHopModel } from "../lib/mtr-estimate.js"
 import { createModel, measuredHeadways } from "../lib/tml-model.js"
+import { createOccupancy, progressKm } from "../lib/mtr-occupancy.js"
 import { createEdgeTracker, createTracker, SAFE_SPACING_KM } from "../lib/tml-motion.js"
 import { buildSchedule, hhmm } from "../assets/train-schedule.js"
 
@@ -32,11 +43,28 @@ const HEADWAY_EMA_ALPHA = 0.35
 const FRESH_EVIDENCE_MS = 35_000
 const SESSION_GAP_MS = 180_000
 const HKT_OFFSET_MS = 8 * 3_600_000
+// Axiom 6-8 thresholds.
+const BACKWARD_TOL_KM = 0.02
+const GHOST_PREDICT_SEC = 150
+const GHOST_BOARD_MIN_TTNT = 5
+const SPEED_CEIL_KMH = 130
+// A board refreshes once a minute, so a car within roughly that much ground of a
+// station can be counted on either side of the boundary without disagreeing with
+// physics. Only cars genuinely clear of both ends of a span are counted against it.
+const BOUNDARY_GRACE_KM = 0.7
+const FRAME_MATCH_MAX_MS = 120_000
 
 function formatHktDateTime(ms) {
   if (!Number.isFinite(ms)) return "unknown"
   const iso = new Date(ms + HKT_OFFSET_MS).toISOString()
   return `${iso.slice(0, 10)} ${iso.slice(11, 19)} HKT`
+}
+
+function spanSummary(s, passes) {
+  if (!s.checked) return "no provable spans"
+  const per = (v) => (v / Math.max(1, passes)).toFixed(2)
+  return `spans=${s.checked} proven=${s.provenSpans} unprovable=${s.unprovable} `
+    + `cars/round proven=${per(s.provenCars)} drawn=${per(s.drawnCars)}`
 }
 
 function usage() {
@@ -50,7 +78,6 @@ function usage() {
     "  -h, --help            Show this help message",
   ].join("\n")
 }
-
 function parseArgs(argv) {
   const opts = {
     inputs: [],
@@ -216,7 +243,49 @@ function buildObservations(record, model, now) {
   }
   return observations
 }
+// The differential proof itself lives in lib/mtr-occupancy.js, shared with the
+// tracker so the yardstick and the engine read the same physics. What stays here
+// is judge-side only: counting which drawn cars fall inside each proven span.
 
+// Which drawn cars the picture claims are inside the span (order[j], order[i]].
+// The test is topological, not positional: a car belongs to the span whose
+// downstream station it is still heading for (or is standing on), and leaves that
+// span the moment it starts running out of it. That is exactly what the boards
+// claim too — a train between two stations is listed on the far one's board and no
+// longer on the near one's — so the two counts meet on the same convention instead
+// of fighting over the few hundred metres around a platform.
+function spansOf(visible, spans, lanes) {
+  for (const span of spans) {
+    const index = lanes[span.dir].index
+    const lo = progressKm(span.dir, span.loKm)
+    const hi = progressKm(span.dir, span.hiKm)
+    const inside = []
+    const detail = []
+    let nearLo = 0
+    let nearHi = 0
+    for (const r of visible) {
+      if (r.dir !== span.dir) continue
+      if (!(index.get(r.dest) > span.i)) continue
+      const toIdx = index.get(r.pos.to)
+      if (toIdx == null) continue
+      const here = progressKm(span.dir, r.km)
+      // Cars sitting in this span, including one standing on the far platform.
+      if (toIdx > span.j && toIdx <= span.i) {
+        inside.push(r)
+        detail.push(`${r.id}:${r.pos.phase}@${r.pos.from}->${r.pos.to}`)
+        if (here - lo <= BOUNDARY_GRACE_KM) nearLo += 1
+      }
+      // Cars that have just left across the far platform still appear on this
+      // span's downstream board for up to a minute.
+      if (toIdx === span.i + 1 && hi - here <= BOUNDARY_GRACE_KM) nearHi += 1
+    }
+    span.visible = inside.length
+    span.cars = detail
+    span.nearLo = nearLo
+    span.nearHi = nearHi
+  }
+  return spans
+}
 async function main() {
   let opts
   try {
@@ -255,6 +324,8 @@ async function main() {
   setHopModel((from, to) => model.arrivalGapMinutes(from, to))
 
   const orderIndex = new Map(model.order.map((code, idx) => [code, idx]))
+  const occupancy = createOccupancy(model)
+  const lanes = occupancy.lanes
   const edgeTracker = createEdgeTracker(model)
   const tracker = createTracker(model)
 
@@ -262,6 +333,7 @@ async function main() {
   let prevNow = null
   let prevVisible = new Map()
   let vanished = []
+  let prevFrame = new Map()
 
   const stats = {
     files: files.length,
@@ -282,6 +354,11 @@ async function main() {
       WKS: { excessWait: 0, slotCollision: 0, checked: 0 },
       TUM: { excessWait: 0, slotCollision: 0, checked: 0 },
     },
+    spans: {
+      DOWN: { checked: 0, provenSpans: 0, unprovable: 0, provenCars: 0, drawnCars: 0 },
+      UP: { checked: 0, provenSpans: 0, unprovable: 0, provenCars: 0, drawnCars: 0 },
+    },
+    frames: { compared: 0 },
   }
 
   const findings = {
@@ -290,6 +367,9 @@ async function main() {
     ghostStop: [],
     duplicateBunching: [],
     terminusTurnaround: [],
+    backwardJump: [],
+    movingGhost: [],
+    segmentConservation: [],
   }
 
   let prevRaw = null
@@ -314,6 +394,7 @@ async function main() {
         measured = { UP: null, DOWN: null }
         prevVisible = new Map()
         vanished = []
+        prevFrame = new Map()
         prevNow = null
         if (firstInFile) {
           if (prevRaw != null) stats.fileResets += 1
@@ -336,6 +417,7 @@ async function main() {
         tracker.clear()
         prevVisible = new Map()
         vanished = []
+        prevFrame = new Map()
         continue
       }
       if (!record.ok || !Array.isArray(record.boards) || record.boards.length === 0) {
@@ -612,6 +694,137 @@ async function main() {
           }
         }
       }
+
+      // 6. Backward jump / speed ceiling: the same train id between adjacent
+      //    rounds must only ever gain ground, and never faster than the line can.
+      const thisFrame = new Map()
+      for (const r of visible) {
+        thisFrame.set(r.id, {
+          km: r.km, dir: r.dir, at: now, dest: r.dest,
+          phase: r.pos.phase, from: r.pos.from, to: r.pos.to,
+        })
+        const prev = prevFrame.get(r.id)
+        if (!prev || prev.dir !== r.dir) continue
+        const dtSec = (now - prev.at) / 1000
+        if (!(dtSec > 0) || dtSec > FRAME_MATCH_MAX_MS / 1000) continue
+        stats.frames.compared += 1
+        const dKm = progressKm(r.dir, r.km) - progressKm(r.dir, prev.km)
+        const kmh = (Math.abs(dKm) / dtSec) * 3600
+        const sta = r.pos.to || r.pos.from
+        if (dKm < -BACKWARD_TOL_KM) {
+          findings.backwardJump.push({
+            at: now,
+            hkt: formatHktDateTime(now),
+            station: sta,
+            dir: r.dir,
+            detail: `${r.id} ${prev.phase}@${prev.from}->${prev.to} ${prev.km.toFixed(3)}km -> ${r.km.toFixed(3)}km (${dKm.toFixed(3)}km in ${dtSec.toFixed(0)}s) dest=${r.dest}`,
+          })
+        } else if (kmh > SPEED_CEIL_KMH) {
+          findings.segmentConservation.push({
+            at: now,
+            hkt: formatHktDateTime(now),
+            station: sta,
+            dir: r.dir,
+            kind: "speed",
+            detail: `${r.id} teleported ${dKm.toFixed(2)}km in ${dtSec.toFixed(0)}s = ${kmh.toFixed(0)}km/h > ${SPEED_CEIL_KMH}km/h`,
+          })
+        }
+      }
+      prevFrame = thisFrame
+
+      // 7 + 8. Adjacent-board differential occupancy, then per-car and per-span
+      //      comparisons against what the picture actually draws. A span whose two
+      //      boards cannot separate one offset from the next carries no evidence and
+      //      is counted as unverifiable instead of being blamed on the tracker.
+      const spans = spansOf(visible, occupancy.spans(boards, now), lanes)
+      for (const span of spans) {
+        const s = stats.spans[span.dir]
+        s.checked += 1
+        if (span.proven == null) {
+          s.unprovable += span.ambiguous ? 1 : 0
+          continue
+        }
+        s.provenSpans += 1
+        s.provenCars += span.proven
+        s.drawnCars += span.visible
+      }
+      const spanFor = (r) => {
+        const idx = lanes[r.dir].index.get(r.pos.to)
+        if (idx == null) return null
+        const here = progressKm(r.dir, r.km)
+        let best = null
+        for (const span of spans) {
+          if (span.dir !== r.dir || span.i !== idx || span.proven == null) continue
+          const lo = progressKm(span.dir, span.loKm)
+          const hi = progressKm(span.dir, span.hiKm)
+          if (!(here > lo + 0.01 && here <= hi + 0.01)) continue
+          if (!best || span.bridged < best.bridged) best = span
+        }
+        return best
+      }
+      for (const r of visible) {
+        const p = r.pos
+        if (p.phase !== "run") continue
+        // A station board never lists a train whose own destination is that station,
+        // so its silence about such a car proves nothing: the same carve-out the
+        // differential and the ghost-stop test already make.
+        if (p.to === r.dest) continue
+        const nearest = freshBoardNearest.get(`${p.to}|${r.dir}`)
+        const span = spanFor(r)
+        if (nearest != null && nearest >= GHOST_BOARD_MIN_TTNT && Number.isFinite(p.secsToNext) && p.secsToNext < GHOST_PREDICT_SEC) {
+          findings.movingGhost.push({
+            at: now,
+            hkt: formatHktDateTime(now),
+            station: p.to,
+            dir: r.dir,
+            kind: "board-void",
+            detail: `${r.id} running into ${p.to} in ${(p.secsToNext / 60).toFixed(1)}m but that board reads nearest=${nearest}m`,
+          })
+          continue
+        }
+        const clear = progressKm(r.dir, r.km) - progressKm(r.dir, span?.loKm ?? -Infinity) > BOUNDARY_GRACE_KM
+        if (span && span.proven === 0 && clear && span.visible - span.nearLo > span.slack) {
+          findings.movingGhost.push({
+            at: now,
+            hkt: formatHktDateTime(now),
+            station: p.to,
+            dir: r.dir,
+            kind: "void-segment",
+            detail: `${r.id} drawn inside ${span.lo}->${span.hi} (dest=${r.dest}) which ${span.lo} ${span.upRows} row(s) vs ${span.hi} ${span.downRows} row(s) prove empty; drawn [${span.cars.join(" ")}]`,
+          })
+        }
+      }
+      const nearCars = (span) => visible
+        .filter((r) => r.dir === span.dir)
+        .map((r) => ({ r, d: progressKm(r.dir, r.km) - progressKm(r.dir, span.hiKm) }))
+        .filter((e) => Math.abs(e.d) <= 3.5)
+        .sort((a, b) => Math.abs(a.d) - Math.abs(b.d))
+        .slice(0, 3)
+        .map((e) => `${e.r.id}${e.d >= 0 ? "+" : ""}${e.d.toFixed(2)}km:${e.r.pos.phase}@${e.r.pos.from}->${e.r.pos.to}:dest${e.r.dest}`)
+        .join(" ")
+      for (const span of spans) {
+        if (span.proven == null) continue
+        const slack = span.slack + (span.bridged > 0 ? 1 : 0)
+        if (span.visible - span.nearLo > span.proven + slack) {
+          findings.segmentConservation.push({
+            at: now,
+            hkt: formatHktDateTime(now),
+            station: span.hi,
+            dir: span.dir,
+            kind: "over",
+            detail: `${span.lo}->${span.hi} boards prove ${span.proven} car(s), picture draws ${span.visible} [${span.cars.join(" ")}] (${span.lo} rows=${span.upRows}, ${span.hi} rows=${span.downRows}, tol=${(span.tolMs / 1000).toFixed(0)}s, slack=${slack}${span.bridged ? `, bridged=${span.bridged}` : ""}) near: ${nearCars(span)}`,
+          })
+        } else if (span.proven > span.visible + span.nearHi + slack) {
+          findings.segmentConservation.push({
+            at: now,
+            hkt: formatHktDateTime(now),
+            station: span.hi,
+            dir: span.dir,
+            kind: "under",
+            detail: `${span.lo}->${span.hi} boards prove ${span.proven} car(s), picture draws ${span.visible} (arr ${span.due.map((t) => hhmm(t)).join(",")} at +${((span.due[0] - now) / 60_000).toFixed(1)}m, ${span.lo} rows=${span.upRows}) near: ${nearCars(span)}`,
+          })
+        }
+      }
     }
   }
 
@@ -627,6 +840,10 @@ async function main() {
         firstAtHkt: formatHktDateTime(stats.firstAt),
         lastAtHkt: formatHktDateTime(stats.lastAt),
         avgVisibleTrains: stats.okPasses ? Number((stats.visibleSum / stats.okPasses).toFixed(2)) : 0,
+        occupancy: {
+          DOWN: spanSummary(stats.spans.DOWN, stats.okPasses),
+          UP: spanSummary(stats.spans.UP, stats.okPasses),
+        },
         headway: {
           UP: stats.headway.UP.count ? { minSec: stats.headway.UP.min, avgSec: stats.headway.UP.sum / stats.headway.UP.count, maxSec: stats.headway.UP.max } : null,
           DOWN: stats.headway.DOWN.count ? { minSec: stats.headway.DOWN.min, avgSec: stats.headway.DOWN.sum / stats.headway.DOWN.count, maxSec: stats.headway.DOWN.max } : null,
@@ -634,11 +851,14 @@ async function main() {
       },
       totalViolations,
       counts: Object.fromEntries(Object.entries(findings).map(([k, v]) => [k, v.length])),
+      kinds: Object.fromEntries(Object.entries(findings).map(([k, v]) => [k, Object.fromEntries(
+        [...new Set(v.map((item) => item.kind).filter(Boolean))].map((kind) => [kind, v.filter((item) => item.kind === kind).length]),
+      )])),
       findings,
     }, null, 2))
   } else {
     console.log("================================================================")
-    console.log("TML Replay Audit — 5 Physical Invariants")
+    console.log("TML Replay Audit — 8 Physical Axioms")
     console.log("================================================================")
     console.log(`Files      : ${stats.files} file(s)`)
     console.log(`Passes     : ${stats.totalPasses} total (${stats.okPasses} ok, ${stats.failedPasses} failed, ${stats.noticePasses} notice, ${stats.sessionGaps} session gaps, ${stats.fileResets} file resets)`)
@@ -646,6 +866,8 @@ async function main() {
     console.log(`Avg visible: ${stats.okPasses ? (stats.visibleSum / stats.okPasses).toFixed(1) : "0.0"} trains/pass`)
     console.log(`Headway UP : min / avg / max = ${formatHwStat(stats.headway.UP)}`)
     console.log(`Headway DN : min / avg / max = ${formatHwStat(stats.headway.DOWN)}`)
+    console.log(`Occupancy  : DOWN ${spanSummary(stats.spans.DOWN, stats.okPasses)} | UP ${spanSummary(stats.spans.UP, stats.okPasses)}`)
+    console.log(`Frame pairs: ${stats.frames.compared} compared for monotonic motion`)
     console.log()
 
     const labels = [
@@ -654,8 +876,11 @@ async function main() {
       ["ghostStop", "3. 幽靈停站 (Ghost Stop)"],
       ["duplicateBunching", "4. 同向貼尾重複 (Duplicate Bunching)"],
       ["terminusTurnaround", "5. 兩端總站折返異常 (Terminus Turnaround)"],
+      ["backwardJump", "6. 向後倒車 (Backward Jump)"],
+      ["movingGhost", "7. 區間行駛幽靈車 (Moving Ghost)"],
+      ["segmentConservation", "8. 區間車數守恆 (Segment Conservation)"],
     ]
-    console.log(`${"Invariant".padEnd(42)} Count  Details`)
+    console.log(`${"Axiom".padEnd(42)} Count  Details`)
     console.log("-".repeat(78))
     for (const [key, title] of labels) {
       const list = findings[key]
@@ -665,9 +890,13 @@ async function main() {
         const t = stats.terminus.TUM
         extra = `WKS(wait=${w.excessWait}, clash=${w.slotCollision}) | TUM(wait=${t.excessWait}, clash=${t.slotCollision})`
       } else if (list.length) {
+        const kinds = [...new Set(list.map((item) => item.kind).filter(Boolean))]
+        const kindTag = kinds.length
+          ? `${kinds.map((k) => `${k}=${list.filter((i) => i.kind === k).length}`).join(" ")} | `
+          : ""
         const bySta = new Map()
         for (const item of list) bySta.set(item.station, (bySta.get(item.station) ?? 0) + 1)
-        extra = [...bySta.entries()]
+        extra = kindTag + [...bySta.entries()]
           .sort((a, b) => b[1] - a[1])
           .slice(0, 4)
           .map(([sta, cnt]) => `${sta}:${cnt}`)
@@ -689,7 +918,7 @@ async function main() {
       }
     }
     console.log()
-    console.log(`Total invariant violations: ${totalViolations}`)
+    console.log(`Total axiom violations: ${totalViolations}`)
   }
 
   if (opts.failOnViolation && totalViolations > 0) process.exit(1)

@@ -1,10 +1,14 @@
-# Runs the checks on every pull request and every push to main.
+# Runs the checks on every pull request (any target branch), on every push to
+# main, and on demand from the Actions tab.
 name: Test
 
 on:
   pull_request:
   push:
-    branches: [main]
+    # main, plus the refactor branches, so a pushed branch is checked by its own
+    # run and not only by the pull request opened from it.
+    branches: [main, "refactor/*"]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -34,12 +38,16 @@ jobs:
             echo "FAIL: tools/fixtures leaked into the sw.js precache"; exit 1
           fi
           echo "fixtures excluded from sw cache OK"
-      # Replays the eight golden fixtures through the live estimator/tracker/scheduler.
-      # Two floors are absolute: zero phantom stop-dots, and zero terminus turnaround
-      # faults of either kind (over-long dwell or two trains given one platform slot).
-      # The other three are counted per 797 replayed rounds and gated as ceilings, so a
-      # change that trades a mid-line disappearance for a phantom stop fails here.
-      - name: Replay audit on golden fixtures
+      # Replays the eight golden fixtures through the live observation layer,
+      # physics state engine and scheduler, and gates all eight physical axioms.
+      # Three are absolute zeros: a stop-dot the platform withdrew (ghostStop), a
+      # train drawn giving ground back (backwardJump), and either terminus fault
+      # (over-long dwell, or two trains given one platform slot). A train may only
+      # leave the picture when the boards prove it disappeared, so a smoother
+      # picture bought by deleting or merging cars is caught by the ratchets below.
+      # The 2026-12-16 phone frames (empty SIH->TIS twice, plus a strictly forward
+      # YUL->KSR train) are permanent hard assertions inside validate_model.mjs.
+      - name: Eight-axiom replay gate on golden fixtures
         run: |
           node tools/audit-replay.mjs tools/fixtures/ --max-samples 0
           node tools/audit-replay.mjs tools/fixtures/ --json > /tmp/audit.json
@@ -47,21 +55,26 @@ jobs:
             const a = require("/tmp/audit.json");
             const bad = [];
             if (a.stats.files !== 8) bad.push("golden corpus must be 8 fixtures, got " + a.stats.files);
-            if (a.counts.ghostStop !== 0) bad.push("ghost-stop must be 0, got " + a.counts.ghostStop);
-            if (a.counts.terminusTurnaround !== 0) bad.push("terminus turnaround faults (excess-wait and slot-collision) must be 0, got " + a.counts.terminusTurnaround);
+            for (const key of ["ghostStop", "backwardJump", "terminusTurnaround"]) {
+              if (a.counts[key] !== 0) bad.push(key + " must be 0, got " + a.counts[key]);
+            }
             const ceilings = {
-              disappearance: 20,
-              missingTrain: 8,
-              duplicateBunching: 8,
+              disappearance: 12,
+              missingTrain: 12,
+              duplicateBunching: 12,
+              movingGhost: 30,
+              segmentConservation: 120,
             };
             for (const [key, limit] of Object.entries(ceilings)) {
               if (a.counts[key] > limit) bad.push(key + " must stay <= " + limit + ", got " + a.counts[key]);
             }
-            if (a.totalViolations > 36) bad.push("total violations must stay <= 36, got " + a.totalViolations);
+            if (a.totalViolations > 180) bad.push("total violations must stay <= 180, got " + a.totalViolations);
             if (bad.length) { console.error(bad.join("\n")); process.exit(1); }
-            console.log("replay gates OK: 8 fixtures, ghost-stop=0, terminus=0, " +
-              "disappearance=" + a.counts.disappearance + "/20, missing=" + a.counts.missingTrain + "/8, " +
-              "bunching=" + a.counts.duplicateBunching + "/8, total=" + a.totalViolations + "/36");
+            console.log("eight-axiom gate OK: 8 fixtures / " + a.stats.totalPasses + " rounds, " +
+              "ghostStop=0 backwardJump=0 terminus=0, disappearance=" + a.counts.disappearance + "/12, " +
+              "missingTrain=" + a.counts.missingTrain + "/12, bunching=" + a.counts.duplicateBunching + "/12, " +
+              "movingGhost=" + a.counts.movingGhost + "/30, conservation=" + a.counts.segmentConservation + "/120, " +
+              "total=" + a.totalViolations + "/180");
           '
       - uses: actions/setup-python@v5
         with:

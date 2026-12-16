@@ -952,6 +952,86 @@ check(contrastRatio("#ffffff", STATION_COLORS.MEF.bg) > 3 && contrastRatio("#fff
   }
 }
 
+/* ---------------------------------------------------------------- 階段三 regression
+   Two real frames from a phone, taken 38 seconds apart on 2026-12-16 at 06:06:19 and
+   06:06:57 HKT with a 6.7 minute off-peak headway. The DOWN boards published:
+
+     06:06:19   TUM 6,13   SIH 2,9   TIS 0,6   LOP 3,9   YUL 5,11   KSR 3,8
+     06:06:57   TUM 5,12   SIH 2,8   TIS 6,12  LOP 3,9   YUL 4,11   KSR 2,8
+
+   The adjacent-board differential is what v0.7.0 drew a ghost through: SIH reads 2 and TIS
+   reads 6 in the second frame, and SIH->TIS takes four minutes, so the 2-minute train is the
+   6-minute train -- the hop between them holds no service at all. In the first frame the
+   platform at TIS is publishing a train at zero minutes and the next SIH arrival is two minutes
+   out, so nothing can be between them either. Yet v0.7.0 put a 烏溪沙-bound dot in that empty
+   hop for two rounds in a row, and a train it had drawn near KSR retreated towards 元朗.
+
+   These assertions are permanent: the picture may not occupy a hop the boards prove empty, and
+   a car caught between two boards keeps its identity and only ever moves forward.
+*/
+{
+  const PHONE = [
+    { at: Date.parse("2026-12-15T22:06:19.000Z"), TUM: [6, 13], SIH: [2, 9], TIS: [0, 6], LOP: [3, 9], YUL: [5, 11], KSR: [3, 8] },
+    { at: Date.parse("2026-12-15T22:06:57.000Z"), TUM: [5, 12], SIH: [2, 8], TIS: [6, 12], LOP: [3, 9], YUL: [4, 11], KSR: [2, 8] },
+  ]
+  const phoneModel = createModel(net, track)
+  const phoneTracker = createTracker(phoneModel)
+  const phoneEdge = createEdgeTracker(phoneModel)
+  const insideHop = (r, from, to) => {
+    if (r.dir !== "DOWN") return false
+    const lo = Math.min(phoneModel.km(from), phoneModel.km(to))
+    const hi = Math.max(phoneModel.km(from), phoneModel.km(to))
+    return r.km > lo + 0.02 && r.km < hi - 0.02
+  }
+  let emptyHopClean = true
+  let identityForward = null
+  for (const [n, frame] of PHONE.entries()) {
+    const boards = []
+    const observations = []
+    for (const [station, list] of Object.entries(frame)) {
+      if (station === "at") continue
+      const trains = list.map((ttnt, i) => ({
+        dest: "WKS", plat: i === 0 ? "1" : "2", seq: String(i + 1), ttnt, delay: false, timeType: "A",
+        source: "-", scheduled: false, exactTime: "", dueAtExact: false, dueAt: frame.at + ttnt * 60_000,
+      }))
+      boards.push({ line: "TML", station, message: "", trains })
+      for (const tr of trains) observations.push({
+        line: "TML", station, dest: tr.dest, plat: tr.plat, seq: tr.seq, ttnt: tr.ttnt, dueAt: tr.dueAt,
+        observedAt: frame.at, fetchedAt: frame.at, delay: false, timeType: "A", source: "-",
+        scheduled: false, exactTime: "", dueAtExact: false, viaRacecourse: false,
+      })
+    }
+    setChainToleranceMs(65_000)
+    const pinned = phoneEdge.pin(observations)
+    const fallback = pinned.length
+      ? estimateTrains(network.routes_(), pinned, network.point.bind(network)).map((t) => ({ ...t, observedAtMs: t.observedAt, dueAtMs: t.dueAt }))
+      : []
+    phoneTracker.update({ fallback, headwayOf: () => 402, boards }, frame.at)
+    const shown = phoneTracker.frame(frame.at)
+    const ghosts = shown.filter((r) => insideHop(r, "SIH", "TIS"))
+    if (ghosts.length) {
+      emptyHopClean = false
+      console.error(`  frame ${n + 1} drew ${ghosts.map((g) => `${g.id}@${g.km.toFixed(2)}km(${g.pos.phase}@${g.pos.from}->${g.pos.to})`).join(" ")} inside SIH->TIS`)
+    }
+    if (n === 0) {
+      const inSegment = shown.filter((r) => insideHop(r, "YUL", "KSR"))
+      identityForward = inSegment.length === 1 ? { id: inSegment[0].id, km: inSegment[0].km } : { id: null, km: null }
+      if (!identityForward.id) console.error(`  frame 1 drew ${inSegment.length} cars inside YUL->KSR, expected the one the boards prove`)
+    } else if (identityForward && identityForward.id) {
+      const again = shown.find((r) => r.id === identityForward.id)
+      if (!again) {
+        console.error("  the YUL->KSR car lost its identity between the two frames")
+        identityForward = { id: null }
+      } else {
+        check(again.km > identityForward.km, `YUL->KSR car ${identityForward.id} moves forward (${identityForward.km.toFixed(3)}km -> ${again.km.toFixed(3)}km)`)
+        identityForward = { id: again.id }
+      }
+    }
+  }
+  check(emptyHopClean, "no DOWN train is drawn inside SIH->TIS, which both phone frames prove empty")
+  check(identityForward && identityForward.id, "the DOWN train the phone frames place in YUL->KSR keeps one identity")
+}
+
 if (failed) process.exit(1)
-console.log("✓ model ok: geometry, monotonic motion, calibration, headway, frame-rate independence, tracker identity")
+console.log("✓ model ok: geometry, monotonic motion, calibration, headway, frame-rate independence, tracker identity, phone two-frame regression")
 console.log("✓ schedule ok: 27-station readout, three-tier turn-around, short trips, contrast-checked capsules and type")

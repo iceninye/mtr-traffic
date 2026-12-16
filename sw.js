@@ -3,7 +3,7 @@
 // handler below passes them straight through — nothing stale is ever replayed
 // while the network is up.
 
-const CACHE = "mtr-traffic-shell-v13"
+const CACHE = "mtr-traffic-shell-v14"
 const SHELL = [
   "./",
   "index.html",
@@ -25,6 +25,7 @@ const SHELL = [
   "lib/mtr-estimate.js",
   "lib/mtr-feed.js",
   "lib/mtr-network.js",
+  "lib/mtr-occupancy.js",
   "lib/mtr-proxy.js",
   "lib/mtr-schedule.js",
   "lib/tml-model.js",
