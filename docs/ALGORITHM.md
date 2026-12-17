@@ -86,9 +86,9 @@
 - **身分守恒**（`lib/tml-motion.js`）：`dedupeRuns` 保留較資深（較早 `createdAt`／揀中）嗰個 ID，`isGhostRun` 嘅 `run` 分支只在證據過期（`ms − seenAt > FRESH_EVIDENCE_MS`）先發難，两者合共大幅減少「中途突消失／漏畫實車」而維持零幽靈停站。
 - **同軌最小安全間距與滑行寬限**（`lib/tml-motion.js` `frame()`）：主線同方向列車保持 `SAFE_SPACING_KM = 0.25` km 最小安全間距（跳過已到站及總站雙月台 `wait` 列車），僅以平滑減速與 `prevRenderedKm` 防倒車保護夾緊位置（被擋喺站外時狀態維持 `run`）；`COAST_MS` 由 `25s` 升至 `45s` 以跨過單輪個別站漏讀。
 
-## v0.8.0 八條物理公理與審計閘門
+## v0.8.0 十條物理公理與審計閘門
 
-審計尺（[tools/audit-replay.mjs](../tools/audit-replay.mjs)）同引擎讀同一份物理（[lib/mtr-occupancy.js](../lib/mtr-occupancy.js)），而且公理 ⑥⑦⑧ 只由**原始看板**推出、唔讀追蹤器內部狀態，所以引擎加補丁無法令尺閉眼：
+審計尺（[tools/audit-replay.mjs](../tools/audit-replay.mjs)）同引擎讀同一份物理（[lib/mtr-occupancy.js](../lib/mtr-occupancy.js)），而且公理 ⑥⑦⑧⑨⑩ 只由**原始看板**推出、唔讀追蹤器內部狀態，所以引擎加補丁無法令尺閉眼：
 
 | 公理 | 判據（由公開看板獨立推出） | 計數鍵 | 組件 |
 |---|---|---|---|
@@ -100,7 +100,18 @@
 | ⑥ 唔准倒車 | 同一 `run.id` 相鄰兩輪 Δkm < −0.02 km | `backwardJump` | 向後倒退 |
 | ⑦ 唔准行駛幽靈車 | 預言 ≤2.5 分抵站但該站新板 nearest ≥ 5 分；或相鄰差分證明區間 0 架車而畫面有車 | `movingGhost` | `board-void`／`void-segment` |
 | ⑧ 區間車數守恆與運動學上限 | 差分證明區間實車數 ≠ 畫面車數（留月台交接寬限）；或同 id 等效速度 > 130 km/h | `segmentConservation` | `speed`／`under`／`over` |
+| ⑨ 總站物理在位 | 總站（TUM DOWN／WKS UP）新板讀 nearest ≤ 2 時，畫面喺 ≤ 0.25 km 內必須有可見車，而且唔准喺上一輪（≤45 s）尚係空白時突然 pop-in | `terminusPresence` | `empty-before-depart`／`sudden-popin` |
+| ⑩ 進站距離一致 | 中途站新板讀 nearest ≥ 2 時，行駛中嘅車唔准貼入該站膠囊上游 < 0.20 km（防止喺空月台貼出一個假停站） | `visualStandoff` | `standoff` |
+
+### 離站轉態對齊（release semantics）
+
+公理 ⑨⑩ 將「月台仲望住架車」變成硬要求，接住嘅三個源頭修正全部沿用引擎已有嘅離站語意——**「一個已經再讀過、而呢一分鐘唔再期望呢班車嘅月台，已經講完佢要講嘅嘢」**——而唔係逐案特判：
+
+- **引擎總站月台持有**（`lib/tml-motion.js` `commit()`）：總站候車進入第一段之前，除咗自身線鐘，仲要總站本身嘅板放行——一張 35 秒內新鮮、仍然讀 `ttnt ≥ 1` 嘅出發格，就係「架車仲企喺月台」嘅最強實證；讀數轉做零或者沉默之前，畫面唔准提前入段。呢條持有同 `platformPublishes()` 對中途站 `dwell` 嘅約束係同一條原則嘅兩端。
+- **尺 ⑨ 出發分鐘寬限**（`tools/audit-replay.mjs` 公理 9）：板讀 `ttnt = 0` 嘅格可以滯留成個輪詢週期——已經過咗宣布嘅出發分鐘，畫面跟住離站係物理正確，唔再欠一架上線車；只有「板仲未講走、畫面已經冇車」先計過犯。
+- **尺 ⑩ 離站轉態豁免**（同檔公理 10）：若目標站喺最近兩個輪詢週期（≤160 s）曾經以 `ttnt ≤ 1` 宣布過**同一班服務**，其後嘅膠囊重疊屬於引擎離站語意帶出嘅「緊喺度出發」，唔係貼空站；宣布過但轉眼仲貼住帶嘅車，照樣計數。
+- **繪畫層膠囊迴避**（`assets/app.js` `syncTrains()`）：線速 24 px/km 之下，`APPROACH_STANDOFF_KM = 0.28` 只有 6.7 px，細過月台膠囊 ±7 px 嘅帶——喺手機 1:1 px 座標下，一個完全合規格停喺站外嘅車丸會整粒蓋喺空站膠囊上面。呢個係繪畫比例撞車，唔係物理錯：渲染器改用同 `platformPublishes()` 一樣嘅規則——**車丸只准蓋住自己所屬嘅膠囊**（`dwell`／`wait` 嗰個站），其餘一律滑出 `CHIP_CLEAR = 17 px`（帶高 7 ＋ 丸徑 9 ＋ 1 px 氣位），並維持車丸之間 ≥ 21 px 間距。真實 390 px 寬度 DOM 量度證實：所有 `run` 車丸對最近膠囊嘅中心距 ≥ 17 px、同向車丸最小距 26 px，無丸貼丸亦無丸貼空站。
 
 驗證器（[tools/validate_model.mjs](../tools/validate_model.mjs)）除內建幾何、單調運動、校正、班距、幀率無關性同身分守恒斷言外，另將 **2026-12-16 手機實測嘅兩輪真實看板**（06:06:19 與 06:06:57，非峰班距 6.7 分）寫成永久回歸：兩輪 `SIH` 讀 `2,8`、`TIS` 讀 `6,12` 都證明 SIH→TIS 區間無下行車，斷言該區間必須淨空；`KSR` 由 `3,8` 變 `2,8` 期間，喺 YUL→KSR 行駛嘅下行車必須保留原本 `run.id` 並嚴格向前。呢兩條斷言喺 v0.7.0 引擎下必定失敗（對照組已驗證），就係手機見到嘅兩個毛病。
 
-CI（[.github/workflows/test.yml](../.github/workflows/test.yml)）對 8 段黃金考卷閘住全部八條：③⑤⑥ 為絕對零，①②④⑦⑧ 同總量為按本輪實測訂下嘅上限，並保留「`tools/fixtures/` 永不入 `sw.js`」嘅断言。
+CI（[.github/workflows/test.yml](../.github/workflows/test.yml)）對 8 段黃金考卷閘住全部十條：③⑤⑥ 與 `segmentConservation.speed` 為絕對零，①②④⑦⑧⑨⑩ 同總量為按本輪實測訂下嘅上限（`≤ 12／12／12／30／100／10／20`、總量 `≤ 160`），並保留「`tools/fixtures/` 永不入 `sw.js`」嘅断言。

@@ -52,6 +52,9 @@ const COL_W = 70
 const COL_GAP = 4
 const TRAIN_R = 9
 const TRAIN_SPACING = 21
+// A chip must clear a station capsule it is not standing in: the pill is drawn
+// 7 px half-height and the chip body 9 px radius, with 1 px of air on top.
+const CHIP_CLEAR = TRAIN_R + 7 + 1
 // How many upcoming trains the two right-hand columns list. The boards still
 // carry every train the feed sends (up to 4) and the headway maths reads all
 // of them; this only trims what the diagram prints.
@@ -1030,8 +1033,24 @@ function syncTrains() {
       .filter((run) => run.dir === dir)
       .map((run) => ({ run, y: yForKm(run.km) }))
       .sort((a, b) => a.y - b.y)
-    for (let i = 1; i < items.length; i += 1) {
-      if (items[i].y - items[i - 1].y < TRAIN_SPACING) items[i].y = items[i - 1].y + TRAIN_SPACING
+    for (let i = 0; i < items.length; i += 1) {
+      const it = items[i]
+      if (i > 0 && it.y - items[i - 1].y < TRAIN_SPACING) it.y = items[i - 1].y + TRAIN_SPACING
+      // A chip may cover a station capsule only when it is that station's train.
+      // At line scale a stand-off of a few hundred metres is narrower than the
+      // drawn platform pill, so an approaching or just-departed marker slides to
+      // the outside edge of the band it is standing on top of, on the side it
+      // actually is on, without breaking the chip spacing above.
+      const p = it.run.pos
+      for (const [code, sy] of stationY) {
+        if ((p.phase === "dwell" || p.phase === "wait") && (code === p.from || code === p.to)) continue
+        if (it.y <= sy && it.y > sy - CHIP_CLEAR) {
+          const floor = i > 0 ? items[i - 1].y + TRAIN_SPACING : -Infinity
+          it.y = Math.max(sy - CHIP_CLEAR, floor)
+        } else if (it.y > sy && it.y < sy + CHIP_CLEAR) {
+          it.y = sy + CHIP_CLEAR
+        }
+      }
     }
     for (const { run, y } of items) {
       const x = dir === "UP" ? TRACK_UP_X : TRACK_DN_X

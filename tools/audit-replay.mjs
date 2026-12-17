@@ -59,6 +59,11 @@ const SPEED_CEIL_KMH = 130
 const TERMINUS_STAGE_KM = 0.25
 const TERMINUS_POPIN_GAP_MS = 45_000
 const VISUAL_STANDOFF_KM = 0.20
+// A platform that announced this service at <= 1 min was looking at the train on it.
+// When that reading turns over, the engine's release semantics carry the train across
+// the capsule over the next minute or two: two board cycles is the grace the physical
+// departure needs before the approach rules can call the same overlap a fake stop.
+const RELEASE_TRANSITION_MS = 160_000
 // A board refreshes once a minute, so a car within roughly that much ground of a
 // station can be counted on either side of the boundary without disagreeing with
 // physics. Only cars genuinely clear of both ends of a span are counted against it.
@@ -347,6 +352,7 @@ async function main() {
   let prevFrame = new Map()
   let sessionPass = 0
   let prevOriginState = new Map()
+  let releaseAnnounce = new Map()
 
   const stats = {
     files: files.length,
@@ -412,6 +418,7 @@ async function main() {
         prevFrame = new Map()
         sessionPass = 0
         prevOriginState = new Map()
+        releaseAnnounce = new Map()
         prevNow = null
         if (firstInFile) {
           if (prevRaw != null) stats.fileResets += 1
@@ -437,6 +444,7 @@ async function main() {
         prevFrame = new Map()
         sessionPass = 0
         prevOriginState = new Map()
+        releaseAnnounce = new Map()
         continue
       }
       if (!record.ok || !Array.isArray(record.boards) || record.boards.length === 0) {
@@ -495,6 +503,7 @@ async function main() {
       const freshBoardStations = new Set()
       const freshBoardNearest = new Map()
       const freshBoardMinRow = new Map()
+      const freshBoardMinDue = new Map()
       const freshBoardTimes = new Map()
       for (const board of boards) {
         if (!board || !Number.isFinite(board.observedAt) || now - board.observedAt > FRESH_EVIDENCE_MS) continue
@@ -505,6 +514,7 @@ async function main() {
           const kd = model.km(tr.dest)
           if (kd == null || kd === ks || !Number.isFinite(tr.ttnt)) continue
           const dir = kd > ks ? "DOWN" : "UP"
+          if (tr.ttnt <= 1) releaseAnnounce.set(`${board.station}|${dir}|${tr.dest}`, board.observedAt)
           const key = `${board.station}|${dir}`
           const cur = freshBoardNearest.get(key)
           if (cur == null || tr.ttnt < cur) {
@@ -512,6 +522,7 @@ async function main() {
             freshBoardMinRow.set(key, tr)
           }
           const dueMs = Number.isFinite(tr.dueAt) ? tr.dueAt : board.observedAt + tr.ttnt * 60_000
+          if (cur == null || tr.ttnt < cur) freshBoardMinDue.set(key, dueMs)
           const list = freshBoardTimes.get(key) ?? []
           list.push(dueMs)
           freshBoardTimes.set(key, list)
@@ -852,8 +863,13 @@ async function main() {
         const staged = visible.filter((r) => r.dir === dir && Math.abs(r.km - originKm) <= TERMINUS_STAGE_KM)
         const hasCar = staged.length > 0
         const prevO = prevOriginState.get(key)
+        const dueMs = freshBoardMinDue.get(key) ?? null
         if (sessionPass > 1 && nearest != null && nearest <= 2) {
-          if (!hasCar) {
+          // The announced depart minute has already passed: the row lingers on the board
+          // for the rest of the poll cycle after the train physically left, and the
+          // picture leaves with it. Presence is only owed for a departure the board has
+          // not announced yet.
+          if (!hasCar && (dueMs == null || dueMs > now)) {
             findings.terminusPresence.push({
               at: now,
               hkt: formatHktDateTime(now),
@@ -900,6 +916,13 @@ async function main() {
         if (!freshBoardStations.has(target)) continue
         const nearest = freshBoardNearest.get(`${target}|${r.dir}`)
         if (nearest == null || nearest < 2) continue
+        // Release transition: this platform was looking at the very service at <= 1 min
+        // within the last two poll cycles. The engine's release semantics then carry the
+        // car across the capsule as the reading turns over; that overlap is a departure
+        // in progress, not a fake stop pressed onto an empty station. Only a train still
+        // in the band long after the announcement is one the board has no memory of.
+        const ann = releaseAnnounce.get(`${target}|${r.dir}|${r.dest}`)
+        if (ann != null && now - ann <= RELEASE_TRANSITION_MS) continue
         const staKm = model.km(target)
         if (staKm == null) continue
         const distUpstream = progressKm(r.dir, staKm) - progressKm(r.dir, r.km)
