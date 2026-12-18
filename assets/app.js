@@ -13,7 +13,7 @@ import { hasServiceNotice, readNotice, readSchedule } from "../lib/mtr-schedule.
 import { estimateTrains, setChainToleranceMs, setHopModel } from "../lib/mtr-estimate.js"
 import { createNetwork } from "../lib/mtr-network.js"
 import { createFeed } from "../lib/mtr-feed.js"
-import { createModel, measuredHeadways } from "../lib/tml-model.js"
+import { createModel, measuredHeadways, smoothHeadway } from "../lib/tml-model.js"
 import { createEdgeTracker, createTracker } from "../lib/tml-motion.js"
 import { createProxyFetch } from "../lib/mtr-proxy.js"
 import { STRINGS } from "./strings.js"
@@ -52,6 +52,9 @@ const COL_W = 70
 const COL_GAP = 4
 const TRAIN_R = 9
 const TRAIN_SPACING = 21
+// A chip must clear a station capsule it is not standing in: the pill is drawn
+// 7 px half-height and the chip body 9 px radius, with 1 px of air on top.
+const CHIP_CLEAR = TRAIN_R + 7 + 1
 // How many upcoming trains the two right-hand columns list. The boards still
 // carry every train the feed sends (up to 4) and the headway maths reads all
 // of them; this only trims what the diagram prints.
@@ -63,7 +66,7 @@ const GAP_SHOW_SEC = 60
 const PICK_GONE_MS = 8_000
 // Displayed headway (rounded to 1 decimal) at or under 4.0 min is busy.
 const BUSY_HEADWAY_MIN = 4.0
-const BUILD = { version: "0.8.0", commit: "dev" }
+const BUILD = { version: "0.8.1", commit: "dev" }
 
 const COLORS = { UP: "var(--up)", DOWN: "var(--down)" }
 
@@ -423,11 +426,7 @@ function placeTrains(snapshot, now) {
   }
   const fresh = measuredHeadways(readings)
   for (const dir of ["UP", "DOWN"]) {
-    const prev = state.measured[dir]
-    const next = fresh[dir]
-    if (!Number.isFinite(next)) state.measured[dir] = null
-    else if (!Number.isFinite(prev)) state.measured[dir] = next
-    else state.measured[dir] = prev + HEADWAY_EMA_ALPHA * (next - prev)
+    state.measured[dir] = smoothHeadway(state.measured[dir], fresh[dir])
   }
 
   // Tighten chaining tolerance dynamically from live headway so adjacent
@@ -503,12 +502,15 @@ function hkWeekday(ms) {
   return new Date(ms + 8 * 3_600_000).getUTCDay()
 }
 
-// The line's headway now, in seconds: the median of the two directions'
-// measured headways (either one when only one is known).
+// The line's headway now, in seconds: the mean of the two directions'
+// measured headways, or the active busy direction during directional ramp-up
+// (e.g. 06:30-07:00 when DOWN is already running 3 min while UP is still 6 min).
 function lineHeadway() {
   const values = [state.measured?.UP, state.measured?.DOWN].filter((v) => Number.isFinite(v) && v > 0).sort((a, b) => a - b)
   if (!values.length) return null
-  return values.length === 1 ? values[0] : (values[0] + values[1]) / 2
+  if (values.length === 1) return values[0]
+  if (values[0] <= BUSY_HEADWAY_MIN * 60 && values[1] - values[0] > 90) return values[0]
+  return (values[0] + values[1]) / 2
 }
 
 function paintClock() {
@@ -1031,8 +1033,24 @@ function syncTrains() {
       .filter((run) => run.dir === dir)
       .map((run) => ({ run, y: yForKm(run.km) }))
       .sort((a, b) => a.y - b.y)
-    for (let i = 1; i < items.length; i += 1) {
-      if (items[i].y - items[i - 1].y < TRAIN_SPACING) items[i].y = items[i - 1].y + TRAIN_SPACING
+    for (let i = 0; i < items.length; i += 1) {
+      const it = items[i]
+      if (i > 0 && it.y - items[i - 1].y < TRAIN_SPACING) it.y = items[i - 1].y + TRAIN_SPACING
+      // A chip may cover a station capsule only when it is that station's train.
+      // At line scale a stand-off of a few hundred metres is narrower than the
+      // drawn platform pill, so an approaching or just-departed marker slides to
+      // the outside edge of the band it is standing on top of, on the side it
+      // actually is on, without breaking the chip spacing above.
+      const p = it.run.pos
+      for (const [code, sy] of stationY) {
+        if ((p.phase === "dwell" || p.phase === "wait") && (code === p.from || code === p.to)) continue
+        if (it.y <= sy && it.y > sy - CHIP_CLEAR) {
+          const floor = i > 0 ? items[i - 1].y + TRAIN_SPACING : -Infinity
+          it.y = Math.max(sy - CHIP_CLEAR, floor)
+        } else if (it.y > sy && it.y < sy + CHIP_CLEAR) {
+          it.y = sy + CHIP_CLEAR
+        }
+      }
     }
     for (const { run, y } of items) {
       const x = dir === "UP" ? TRACK_UP_X : TRACK_DN_X
