@@ -60,9 +60,11 @@ const TERMINUS_STAGE_KM = 0.25
 const TERMINUS_POPIN_GAP_MS = 45_000
 const VISUAL_STANDOFF_KM = 0.20
 // A platform that announced this service at <= 1 min was looking at the train on it.
-// When that reading turns over, the engine's release semantics carry the train across
-// the capsule over the next minute or two: two board cycles is the grace the physical
-// departure needs before the approach rules can call the same overlap a fake stop.
+// The grace is tied to that one car's run id (never the whole platform), so a following
+// service on the same headway cannot borrow it. When that reading turns over, the
+// engine's release semantics carry the train across the capsule over the next minute or
+// two: two board cycles is the grace the physical departure needs before the approach
+// rules can call the same overlap a fake stop.
 const RELEASE_TRANSITION_MS = 160_000
 // A board refreshes once a minute, so a car within roughly that much ground of a
 // station can be counted on either side of the boundary without disagreeing with
@@ -514,7 +516,23 @@ async function main() {
           const kd = model.km(tr.dest)
           if (kd == null || kd === ks || !Number.isFinite(tr.ttnt)) continue
           const dir = kd > ks ? "DOWN" : "UP"
-          if (tr.ttnt <= 1) releaseAnnounce.set(`${board.station}|${dir}|${tr.dest}`, board.observedAt)
+          if (tr.ttnt <= 1) {
+            // Tie the release announcement to the single car the row was looking at: the
+            // closest visible car still aiming at this platform on this service. A
+            // station-wide key would let a following car on the same service coast across
+            // the band on the leader's announcement at morning-rush headways (~2.3 min,
+            // inside the 160 s grace) — precisely the fake press rule 10 exists to catch.
+            let announced = null
+            let announcedGap = Infinity
+            for (const c of visible) {
+              if (c.dir !== dir || c.dest !== tr.dest) continue
+              if (c.pos.to !== board.station) continue
+              if (c.pos.phase !== "run" && c.pos.phase !== "dwell") continue
+              const gap = Math.abs(progressKm(dir, ks) - progressKm(dir, c.km))
+              if (gap < announcedGap) { announcedGap = gap; announced = c }
+            }
+            if (announced) releaseAnnounce.set(`${announced.id}|${board.station}`, board.observedAt)
+          }
           const key = `${board.station}|${dir}`
           const cur = freshBoardNearest.get(key)
           if (cur == null || tr.ttnt < cur) {
@@ -916,12 +934,13 @@ async function main() {
         if (!freshBoardStations.has(target)) continue
         const nearest = freshBoardNearest.get(`${target}|${r.dir}`)
         if (nearest == null || nearest < 2) continue
-        // Release transition: this platform was looking at the very service at <= 1 min
-        // within the last two poll cycles. The engine's release semantics then carry the
-        // car across the capsule as the reading turns over; that overlap is a departure
-        // in progress, not a fake stop pressed onto an empty station. Only a train still
-        // in the band long after the announcement is one the board has no memory of.
-        const ann = releaseAnnounce.get(`${target}|${r.dir}|${r.dest}`)
+        // Release transition: the board was looking at this very car — tied by run id at
+        // the moment it announced the service at <= 1 min — within the last two poll
+        // cycles. The engine's release semantics then carry the car across the capsule as
+        // the reading turns over; that overlap is a departure in progress, not a fake stop
+        // pressed onto an empty station. A following car on the same service never earned
+        // the tie, so it cannot ride the leader's announcement.
+        const ann = releaseAnnounce.get(`${r.id}|${target}`)
         if (ann != null && now - ann <= RELEASE_TRANSITION_MS) continue
         const staKm = model.km(target)
         if (staKm == null) continue

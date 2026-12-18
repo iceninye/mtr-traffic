@@ -2,6 +2,29 @@
 
 所有重要改動都會記錄喺此檔。
 
+## [0.8.1] - 2026-12-18
+
+本節係 PR #11 merge `0.8.0`（`5f61ddc`，shell v14）入 `main` 之後、呢條分支全部未入 `main` 嘅改動：**總站物理折返備車**、**進站 `visualStandoff` 距離**、**手機膠囊避讓**、**早繁爬坡班距修復**，連同十公理尺同引擎嘅**離站轉態對齊（release semantics）**源頭修正，以及公理 ⑩ 豁免嘅 **per-run-id 收緊**。快取升做 `mtr-traffic-shell-v15`，activate 時刪走舊版，手機端保證收到新繪畫邏輯。審計全程數字見下面 0.8.0 節「接管後 60 小時全量複審」 subsection 加本節最後一條。
+
+### 總站物理折返備車（[lib/tml-motion.js](lib/tml-motion.js)、[lib/tml-model.js](lib/tml-model.js)）
+- **折返實體交接（`turnaroundTermini()`）**：一架車到達總站（`arrived`）而同一個月台有反向 `wait` 備車未連折返鏈時，按「同月台優先、再輪最舊」把實體車交俾佢——到站車順勢變成下一班出發，唔會滯留蒸發，亦唔會喺對向無中生有彈新車。總站 `wait` 顯示時限 `SHOW_WAIT_TERMINUS_SEC = 360` 秒。
+- **總站備車窗（`originStaging()`／`originStageMin()`）**：出發格讀到 `ttnt ≤ min(實測班距, 5)`（下限 3 分鐘）嘅車以備車狀態喺總站上畫，令 `2 → 1 → 0` 轉零嗰一刻月台企住嘅係一架已有嘅車，唔係突然彈出。
+
+### 早繁爬坡班距修復（同檔）
+- 備車窗跟**實測班距**縮放而非固定值：12-14 早繁爬坡段班距由 5 分鐘逐步收到 2.3 分鐘，固定窗會令備車太早、出發太密，造成貼尾同月台阻塞；`originStageMin = max(3, min(5, 班距))` 將窗鉚住線鐘本身，考卷 `mon-rampup-06` 段十公理全綠。
+
+### 進站 stand-off 同膠囊避讓（[lib/tml-motion.js](lib/tml-motion.js)、[assets/app.js](assets/app.js)）
+- **引擎 `APPROACH_STANDOFF_KM = 0.28`**：中間站新鮮板仲讀 nearest ≥ 2 分鐘時，同方向車被 `standoffCap` 鉗喺該站上游至少 0.28 km（同段口鉗位取較緊者），從機制上杜絕箭嘴貼空月台。
+- **繪畫 `CHIP_CLEAR = 17 px`**：線速 24 px/km 之下 0.28 km 只有 6.7 px，比月台膠囊 ±7 px 帶薄——完全合規格嘅站外車丸喺手機 1:1 px 下會整粒蓋住空站膠囊，屬繪畫比例撞車。`syncTrains()` 改做單一有序 pass：先維持同向車丸 ≥ 21 px，再將 `run` 車丸推離最近非自身膠囊至 ≥ 17 px（丸徑 9 ＋ 帶高 7 ＋ 1 px 氣位）；只准自己所屬嘅 `dwell`／`wait` 站覆蓋。真實 390 px 佈局 DOM 量度：所有 `run` 車丸距最近膠囊 ≥ 17 px、同向最小距 26 px。
+
+### 離站轉態對齊＋公理 ⑩ per-run-id 收緊（[tools/audit-replay.mjs](tools/audit-replay.mjs)、[lib/tml-motion.js](lib/tml-motion.js)）
+- 60 小時複審將 ⑨⑩ 歸零嘅三個源頭修正（引擎總站板持有、尺 ⑨ 出發分鐘寬限、尺 ⑩ 離站轉態豁免）詳見 0.8.0 節「接管後 60 小時全量複審」。
+- **本節新增：豁免由「站＋方向＋終到站」收緊做 per-run-id**——宣布 `ttnt ≤ 1` 嗰一刻，尺把豁免即時綁到條格望住嘅單一架車（同方向、同終到、`to` 指向該站、最貼近者），尾車喺 138 秒班距下唔能借前車宣布過帶。收緊後 8 考卷 **84/160**（分項 7／4／0／8／0／0／5／60／0／0）與 60 小時全量 **716**（逐公理、逐 kind 同收緊前一模一樣）**零反彈**，證明過去 59 宗豁免全部屬於被宣布嗰一架車。設計見 [docs/ALGORITHM.md](docs/ALGORITHM.md)「離站轉態對齊」。
+
+### 版本與驗證
+- `sw.js`：`mtr-traffic-shell-v14 → v15`（[tools/validate_sw.mjs](tools/validate_sw.mjs) 同步，殼覆蓋 24 檔）；`assets/app.js` `BUILD.version = "0.8.1"`；[docs/APP.md](docs/APP.md) 檔案結構更新。
+- 6 個驗證器（data／no_internal_data／sw／model／feed_errors／proxy）全部 0 ✗；改動模組 `node --check` OK；十公理閘門考卷 **84/160** 全過（③⑤⑥／speed 絕對零，⑨⑩ 雙零）。
+
 ## [0.8.0] - 2026-12-17
 
 手機實機測試（2026-12-16 06:06:19 與 06:06:57 HKT，非繁忙班距 6.7 分鐘）證明 `0.7.0` 嘅底層仍然係「無狀態估鏈 ＋ 補丁疊補丁」：SIH `2,8` 與 TIS `6,12` 兩塊板同時證明 SIH→TIS 區間**零架下行車**，畫面卻連續兩輪畫緊一架往烏溪沙嘅車喺段中（區間行駛中幽靈車）；KSR 由 `3,8` 變 `2,8` 令畫出嘅車**向後倒車**；而審計把尺本身亦漏量咗呢兩類過犯。本版**冇加任何小修小補**：將 `lib/tml-motion.js` 由「每輪獨立估鏈再貼補丁」重寫為**物理狀態引擎**（觀測層／配對層／運動濾波層），並先喺階段一把八條物理公理寫入判卷器、將 `0.7.0` 喺同一把尺下嘅基線鎖定，先至改畫圖嘅嘢。對外介面（`assets/app.js` 所讀嘅 `runs`／`frame()`）完全兼容，`nosePlan()` 搶位、兩輪幽靈撤離／`retreatToBoard()`、30 分鐘盲滑行全部刪走。
