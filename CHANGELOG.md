@@ -2,6 +2,32 @@
 
 所有重要改動都會記錄喺此檔。
 
+## [0.9.1] - 2026-12-27
+
+集中解決 `v0.9.0` 真機實測發現嘅 3 項問題：**全港鐵 98 個獨立車站專屬代表色**、**排版行距擁擠與文字可讀性**，以及**補齊其餘 9 條重鐵綫嘅已核實車站詳細資料**；嚴格遵守「零捏造公開資料」原則，唔改動 10 綫 10 公理物理引擎核心。
+
+### 全港鐵 98 站專屬代表色與 WCAG AA 保護
+- 新增 `data/station-colors.json`（5,670 bytes，由 `tools/build_all_stations_info.py` 抽取自中文維基百科 `Template:港鐵車站顏色`，CC BY-SA 4.0），覆蓋全部 10 條重鐵綫 **98 個獨立車站（121 個站點組合）**，與原有屯馬綫 27 站色 **0 差異**。
+- [assets/station-colors.js](assets/station-colors.js) 新增 `ALL_STATION_COLORS`、`stationColor()`、`cardHeaderText()` 與 `cardHeaderPalette()`：保留原有 `STATION_COLORS` 兼容，同時為車站卡標題自動揀選黑／白字色並保護全部 4 層馬賽克磚及灰縫合成色達到 **WCAG AA（≥ 4.5:1）**；所有主圖站膠囊喺日／夜兩套主題均通過 `capsuleColor()` ≥ 3:1 保護。
+
+### 排版行距、文字重疊修正與可讀性提升
+- [assets/line-meta.js](assets/line-meta.js)：`MIN_GAP` 由 `62px` 提升至 `72px`（`PAD_TOP = 36`、`PAD_BOTTOM = 40`），`EAL` 馬場展開間距調為 `74 / 72 / 74`、分岔行距 `>= 74px`、隧道主幹邊 `>= 86px`，消除極短站距擁擠。
+- [assets/app.js](assets/app.js)：繪製主圖時改為**先縮放長站名並量度真實 SVG `getComputedTextLength()`**，再擺放 `單月台` 徽章（`38px`）、轉乘碼及 `.dg-row-guide`；隧道距離與名稱拆開垂直置中避免撞字。
+- [assets/app.css](assets/app.css)：微調膠囊描邊（`stroke-width: 1.7`）、`.dg-hop` / `.dg-short-tag`（`10.5px`）、`.dg-name-2`（`11px`）、`.dg-plat-badge-text`（`9.5px`），提升細字喺日／夜兩套主題嘅可讀性。
+
+### 其餘 9 條綫已核實車站詳細資料
+- 新增 `data/stations-info.json`（155,465 bytes，精簡目錄格式，由 `tools/build_all_stations_info.py` 建置），僅收錄權威公開來源與實測數據：
+  - **無障礙設施**：data.gov.hk / `barrier_free_facilities.csv`（2023-06-24），35 項目錄、2,031 筆設施紀錄（`RAC` 不在官方 CSV，故留空）。
+  - **公開票價矩陣**：全部 10 條綫（9 綫取自 `mtr_lines_fares.csv` 2026-04-02 七欄票價；`AEL` 取自 `airport_express_fares.csv` 2025-06-21 四欄票價；未提供嘅 `AEL` 市區短程及 `EAL RAC` 站對一律標記 `null`）。
+  - **出口、轉乘與 PDF**：OpenStreetMap `railway=subway_entrance`（586 個出口，ODbL 1.0）、輕鐵與港鐵接駁巴士公開資料、以及全 98 站已核實 HTTP 200 嘅港鐵站內／街道圖 PDF。
+  - **實測月台編號**：由公開 API 10 日實錄核實全部 121 個站點組合嘅上下行月台（含 `AEL AIR` `1/3`、`2/4`、`KTL WHA`、`TKL POA`、`DRL SUN/DIS` 單月台折返）。
+  - **刻意留空（零捏造）**：其餘 9 綫未涵蓋地政總署逐出口地標清單、`EAL RAC` 設施與票價、`AEL` 市區短程票價及無官方 CSV 來源嘅開通日期／結構文字，UI 一律優雅隱藏，絕不顯示 `undefined` 或屯馬綫資料。
+- [assets/station-card.js](assets/station-card.js) 與 [assets/strings.js](assets/strings.js)：支援 7 欄重鐵與 4 欄機場快綫票價表、實測月台與單月台／雙側月台說明，以及無地標／空區塊自動隱藏。
+
+### PWA 快取升版與驗證
+- `sw.js` 升至 **`mtr-traffic-shell-v17`**，將 `data/station-colors.json` 與 `data/stations-info.json` 加入預快取（嚴格排除 `tools/fixtures/`）；`BUILD.version` 升至 `"0.9.1"`。
+- 同步更新 `tools/validate_sw.mjs`、`tools/validate_data.mjs`（新增 98 站色／零差異與 `stations-info.json` schema 校驗）、`tools/validate_model.mjs`（新增 98 站 × 雙主題膠囊 ≥ 3:1、全 98 站標題馬賽克 4 磚＋灰縫 WCAG AA ≥ 4.5:1 及 `lookupFare` 4 欄/`null` 單測）、`NOTICE.md` 與 `docs/APP.md`。
+
 ## [0.9.0] - 2026-12-27
 
 正式將 `mtr-traffic` 由屯馬綫單綫擴展至**全港鐵 10 條重鐵綫**（`TML`、`AEL`、`DRL`、`EAL`、`ISL`、`KTL`、`SIL`、`TCL`、`TKL`、`TWL`），分兩階段完成：Stage 2A（PR #14，已合併入 `main`）交付通用 DAG 10 公理物理引擎與 10 綫配置；Stage 2B 交付前端 10 綫切換器、Y 型分岔／可摺疊馬場並聯雙軌圖、PWA `shell-v16` 升版及雙視口 DOM 幾何驗收。

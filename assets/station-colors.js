@@ -185,3 +185,189 @@ export const CAPSULE_RING = { dark: "#e6edf5", light: "#16202c" }
 export function stationText(color) {
   return STATION_COLORS[color]?.fg || "#ffffff"
 }
+
+/** All 98 unique MTR heavy-rail stations from Template:港鐵車站顏色 (CC BY-SA 4.0). */
+export const ALL_STATION_COLORS = {
+  ADM: { bg: "#3a86d4", fg: "#ffffff" },
+  AIR: { bg: "#808080", fg: "#000000" },
+  AUS: { bg: "#b45529", fg: "#ffffff" },
+  AWE: { bg: "#ffffff", fg: "#000000" },
+  CAB: { bg: "#c8a2c8", fg: "#000000" },
+  CEN: { bg: "#aa0000", fg: "#ffffff" },
+  CHH: { bg: "#27408b", fg: "#ffffff" },
+  CHW: { bg: "#38510e", fg: "#ffffff" },
+  CIO: { bg: "#ffbf00", fg: "#000000" },
+  CKT: { bg: "#ffd280", fg: "#000000" },
+  CSW: { bg: "#b5a265", fg: "#000000" },
+  DIH: { bg: "#000000", fg: "#ffffff" },
+  DIS: { bg: "#005533", fg: "#d4af37" },
+  ETS: { bg: "#ffff00", fg: "#000000" },
+  EXC: { bg: "#94a8b0", fg: "#ffffff" },
+  FAN: { bg: "#9acd32", fg: "#ffffff" },
+  FOH: { bg: "#4b8842", fg: "#ffffff" },
+  FOT: { bg: "#ffa500", fg: "#ffffff" },
+  HAH: { bg: "#2ea9df", fg: "#000000" },
+  HEO: { bg: "#87cefa", fg: "#000000" },
+  HFC: { bg: "#c01204", fg: "#ffffff" },
+  HIK: { bg: "#8fbe6c", fg: "#182f4f" },
+  HKU: { bg: "#b8da89", fg: "#000000" },
+  HOK: { bg: "#fffafa", fg: "#000000" },
+  HOM: { bg: "#a2cf5a", fg: "#000000" },
+  HUH: { bg: "#f08080", fg: "#000000" },
+  JOR: { bg: "#69b72b", fg: "#ffffff" },
+  KAT: { bg: "#ff8c00", fg: "#000000" },
+  KET: { bg: "#95d0d0", fg: "#000000" },
+  KOB: { bg: "#c80815", fg: "#ffffff" },
+  KOT: { bg: "#007fff", fg: "#ffffff" },
+  KOW: { bg: "#aca28a", fg: "#000000" },
+  KSR: { bg: "#cc5500", fg: "#ffffff" },
+  KWF: { bg: "#015437", fg: "#ffffff" },
+  KWH: { bg: "#ffef00", fg: "#000000" },
+  KWT: { bg: "#ffffff", fg: "#000000" },
+  LAK: { bg: "#bb2200", fg: "#ffffff" },
+  LAT: { bg: "#0083be", fg: "#ffffff" },
+  LCK: { bg: "#e04300", fg: "#ffffff" },
+  LET: { bg: "#ff7f00", fg: "#ffffff" },
+  LHP: { bg: "#826f79", fg: "#ffffff" },
+  LMC: { bg: "#009e9b", fg: "#ffffff" },
+  LOF: { bg: "#579e2f", fg: "#000000" },
+  LOP: { bg: "#ffb3bf", fg: "#000000" },
+  LOW: { bg: "#8dc476", fg: "#ffffff" },
+  MEF: { bg: "#1e90ff", fg: "#ffffff" },
+  MKK: { bg: "#006400", fg: "#ffffff" },
+  MOK: { bg: "#be2700", fg: "#ffffff" },
+  MOS: { bg: "#e0b0ff", fg: "#000000" },
+  NAC: { bg: "#f0ee86", fg: "#000000" },
+  NOP: { bg: "#e86220", fg: "#000000" },
+  NTK: { bg: "#a4bf8b", fg: "#ffffff" },
+  OCP: { bg: "#00bfff", fg: "#ffffff" },
+  OLY: { bg: "#4584c4", fg: "#000000" },
+  POA: { bg: "#f28500", fg: "#000000" },
+  PRE: { bg: "#8674a1", fg: "#ffffff" },
+  QUB: { bg: "#00918c", fg: "#ffffff" },
+  RAC: { bg: "#15ae69", fg: "#ffffff" },
+  SHM: { bg: "#fbec5d", fg: "#000000" },
+  SHS: { bg: "#f6a600", fg: "#ffffff" },
+  SHT: { bg: "#bb7796", fg: "#ffffff" },
+  SHW: { bg: "#ffd280", fg: "#6b4513" },
+  SIH: { bg: "#7fffd4", fg: "#000000" },
+  SKM: { bg: "#669933", fg: "#ffffff" },
+  SKW: { bg: "#191970", fg: "#ffffff" },
+  SOH: { bg: "#74b11b", fg: "#ffffff" },
+  SSP: { bg: "#016258", fg: "#ffffff" },
+  STW: { bg: "#ffc0cb", fg: "#000000" },
+  SUN: { bg: "#808080", fg: "#c0c0c0" },
+  SUW: { bg: "#d08a00", fg: "#000000" },
+  SWH: { bg: "#ffcc00", fg: "#000000" },
+  SYP: { bg: "#8b7ba0", fg: "#000000" },
+  TAK: { bg: "#bb2200", fg: "#ffffff" },
+  TAP: { bg: "#976e9a", fg: "#ffffff" },
+  TAW: { bg: "#05117e", fg: "#ffffff" },
+  TIH: { bg: "#ff7d00", fg: "#000000" },
+  TIK: { bg: "#dcd144", fg: "#000000" },
+  TIS: { bg: "#fc8a17", fg: "#000000" },
+  TKO: { bg: "#e60012", fg: "#ffffff" },
+  TKW: { bg: "#a9e2f3", fg: "#000000" },
+  TSH: { bg: "#48d1cc", fg: "#000000" },
+  TST: { bg: "#ffef00", fg: "#000000" },
+  TSW: { bg: "#bb2200", fg: "#ffffff" },
+  TSY: { bg: "#a1c6ca", fg: "#000000" },
+  TUC: { bg: "#6a5acd", fg: "#000000" },
+  TUM: { bg: "#035f94", fg: "#ffffff" },
+  TWH: { bg: "#a2b741", fg: "#ffffff" },
+  TWO: { bg: "#c89f05", fg: "#ffffff" },
+  TWW: { bg: "#a81c07", fg: "#ffffff" },
+  UNI: { bg: "#00bfff", fg: "#ffffff" },
+  WAC: { bg: "#e1eb2b", fg: "#000000" },
+  WCH: { bg: "#ffff00", fg: "#000000" },
+  WHA: { bg: "#aecff0", fg: "#000000" },
+  WKS: { bg: "#954535", fg: "#ffffff" },
+  WTS: { bg: "#ffff00", fg: "#000000" },
+  YAT: { bg: "#ffef00", fg: "#000000" },
+  YMT: { bg: "#cccccc", fg: "#000000" },
+  YUL: { bg: "#40f5f5", fg: "#000000" },
+}
+
+export function stationColor(code) {
+  return ALL_STATION_COLORS[code] ?? null
+}
+
+/** Pick #ffffff or #000000 whichever gives higher WCAG contrast on bg (>= 4.58:1 for every sRGB color). */
+export function cardHeaderText(bg) {
+  return contrastRatio("#ffffff", bg) >= contrastRatio("#000000", bg) ? "#ffffff" : "#000000"
+}
+
+function clamp01(v) {
+  return Math.min(1, Math.max(0, v))
+}
+
+function guardTextContrast(hsl, fg, floor = 4.65, groutRgb = [0, 0, 0], groutAlpha = 0.16) {
+  let [h, s, l] = hsl
+  const wrap = (deg) => ((deg % 360) + 360) % 360
+  const ok = (hex) => {
+    const base = hexToRgb(hex)
+    const grouted = blend(groutRgb, base, groutAlpha)
+    return contrastRatio(fg, base) >= floor && contrastRatio(fg, grouted) >= floor
+  }
+  let hex = rgbToHex(hslToRgb([wrap(h), clamp01(s), clamp01(l)]))
+  if (ok(hex)) return hex
+  const darkInk = relativeLuminance(fg) < 0.2
+  const step = darkInk ? 0.01 : -0.01
+  for (let i = 1; i <= 90; i += 1) {
+    hex = rgbToHex(hslToRgb([wrap(h), clamp01(s), clamp01(l + step * i)]))
+    if (ok(hex)) return hex
+  }
+  return hex
+}
+
+/**
+ * WCAG AA (>= 4.5:1) 70/25/5 mosaic palette for any MTR station card header.
+ * Keeps the published station background hue/saturation while picking optimal
+ * high-contrast ink and guarding every mosaic tile (+ grout blend) >= 4.5:1.
+ */
+export function cardHeaderPalette(code, fallbackBg = "#4b5563") {
+  const bg = ALL_STATION_COLORS[code]?.bg ?? fallbackBg
+  const fg = cardHeaderText(bg)
+  const darkInk = relativeLuminance(fg) < 0.2
+  const [h, s, l] = rgbToHsl(hexToRgb(bg) ?? [75, 85, 99])
+  const groutRgb = l < 0.08 ? [255, 255, 255] : [0, 0, 0]
+  const groutAlpha = l < 0.08 ? 0.12 : 0.16
+  const grout = l < 0.08 ? "rgba(255,255,255,0.12)" : "rgba(0,0,0,0.16)"
+  const primary = guardTextContrast([h, s, l], fg, 4.6, groutRgb, groutAlpha)
+  if (l < 0.08) {
+    return {
+      primary,
+      transA: guardTextContrast([h, s, 0.11], fg, 4.6, groutRgb, groutAlpha),
+      transB: guardTextContrast([h, s, 0.16], fg, 4.6, groutRgb, groutAlpha),
+      accent: guardTextContrast([h, s, 0.22], fg, 4.6, groutRgb, groutAlpha),
+      fg,
+      grout,
+      groutRgb,
+      groutAlpha,
+      darkInk,
+    }
+  }
+  return {
+    primary,
+    transA: guardTextContrast([h - 4, clamp01(s * 0.96), clamp01(l - 0.065)], fg, 4.6, groutRgb, groutAlpha),
+    transB: guardTextContrast(
+      darkInk ? [h + 5, clamp01(s * 0.92), clamp01(l + 0.06)] : [h + 7, clamp01(s * 1.05), clamp01(l - 0.035)],
+      fg,
+      4.6,
+      groutRgb,
+      groutAlpha,
+    ),
+    accent: guardTextContrast(
+      darkInk ? [h + 10, clamp01(s + 0.12), clamp01(l + 0.11)] : [h - 10, clamp01(s + 0.15), clamp01(l + 0.07)],
+      fg,
+      4.6,
+      groutRgb,
+      groutAlpha,
+    ),
+    fg,
+    grout,
+    groutRgb,
+    groutAlpha,
+    darkInk,
+  }
+}

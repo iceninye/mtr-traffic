@@ -1,0 +1,403 @@
+{
+ "meta": {
+  "version": 1,
+  "builtAt": "2026-12-27",
+  "source": "Chinese Wikipedia Template:港鐵車站顏色",
+  "sourceUrl": "https://zh.wikipedia.org/wiki/Template:%E6%B8%AF%E9%90%B5%E8%BB%8A%E7%AB%99%E9%A1%8F%E8%89%B2",
+  "license": "CC BY-SA 4.0"
+ },
+ "stations": {
+  "ADM": {
+   "bg": "#3a86d4",
+   "fg": "#ffffff"
+  },
+  "AIR": {
+   "bg": "#808080",
+   "fg": "#000000"
+  },
+  "AUS": {
+   "bg": "#b45529",
+   "fg": "#ffffff"
+  },
+  "AWE": {
+   "bg": "#ffffff",
+   "fg": "#000000"
+  },
+  "CAB": {
+   "bg": "#c8a2c8",
+   "fg": "#000000"
+  },
+  "CEN": {
+   "bg": "#aa0000",
+   "fg": "#ffffff"
+  },
+  "CHH": {
+   "bg": "#27408b",
+   "fg": "#ffffff"
+  },
+  "CHW": {
+   "bg": "#38510e",
+   "fg": "#ffffff"
+  },
+  "CIO": {
+   "bg": "#ffbf00",
+   "fg": "#000000"
+  },
+  "CKT": {
+   "bg": "#ffd280",
+   "fg": "#000000"
+  },
+  "CSW": {
+   "bg": "#b5a265",
+   "fg": "#000000"
+  },
+  "DIH": {
+   "bg": "#000000",
+   "fg": "#ffffff"
+  },
+  "DIS": {
+   "bg": "#005533",
+   "fg": "#d4af37"
+  },
+  "ETS": {
+   "bg": "#ffff00",
+   "fg": "#000000"
+  },
+  "EXC": {
+   "bg": "#94a8b0",
+   "fg": "#ffffff"
+  },
+  "FAN": {
+   "bg": "#9acd32",
+   "fg": "#ffffff"
+  },
+  "FOH": {
+   "bg": "#4b8842",
+   "fg": "#ffffff"
+  },
+  "FOT": {
+   "bg": "#ffa500",
+   "fg": "#ffffff"
+  },
+  "HAH": {
+   "bg": "#2ea9df",
+   "fg": "#000000"
+  },
+  "HEO": {
+   "bg": "#87cefa",
+   "fg": "#000000"
+  },
+  "HFC": {
+   "bg": "#c01204",
+   "fg": "#ffffff"
+  },
+  "HIK": {
+   "bg": "#8fbe6c",
+   "fg": "#182f4f"
+  },
+  "HKU": {
+   "bg": "#b8da89",
+   "fg": "#000000"
+  },
+  "HOK": {
+   "bg": "#fffafa",
+   "fg": "#000000"
+  },
+  "HOM": {
+   "bg": "#a2cf5a",
+   "fg": "#000000"
+  },
+  "HUH": {
+   "bg": "#f08080",
+   "fg": "#000000"
+  },
+  "JOR": {
+   "bg": "#69b72b",
+   "fg": "#ffffff"
+  },
+  "KAT": {
+   "bg": "#ff8c00",
+   "fg": "#000000"
+  },
+  "KET": {
+   "bg": "#95d0d0",
+   "fg": "#000000"
+  },
+  "KOB": {
+   "bg": "#c80815",
+   "fg": "#ffffff"
+  },
+  "KOT": {
+   "bg": "#007fff",
+   "fg": "#ffffff"
+  },
+  "KOW": {
+   "bg": "#aca28a",
+   "fg": "#000000"
+  },
+  "KSR": {
+   "bg": "#cc5500",
+   "fg": "#ffffff"
+  },
+  "KWF": {
+   "bg": "#015437",
+   "fg": "#ffffff"
+  },
+  "KWH": {
+   "bg": "#ffef00",
+   "fg": "#000000"
+  },
+  "KWT": {
+   "bg": "#ffffff",
+   "fg": "#000000"
+  },
+  "LAK": {
+   "bg": "#bb2200",
+   "fg": "#ffffff"
+  },
+  "LAT": {
+   "bg": "#0083be",
+   "fg": "#ffffff"
+  },
+  "LCK": {
+   "bg": "#e04300",
+   "fg": "#ffffff"
+  },
+  "LET": {
+   "bg": "#ff7f00",
+   "fg": "#ffffff"
+  },
+  "LHP": {
+   "bg": "#826f79",
+   "fg": "#ffffff"
+  },
+  "LMC": {
+   "bg": "#009e9b",
+   "fg": "#ffffff"
+  },
+  "LOF": {
+   "bg": "#579e2f",
+   "fg": "#000000"
+  },
+  "LOP": {
+   "bg": "#ffb3bf",
+   "fg": "#000000"
+  },
+  "LOW": {
+   "bg": "#8dc476",
+   "fg": "#ffffff"
+  },
+  "MEF": {
+   "bg": "#1e90ff",
+   "fg": "#ffffff"
+  },
+  "MKK": {
+   "bg": "#006400",
+   "fg": "#ffffff"
+  },
+  "MOK": {
+   "bg": "#be2700",
+   "fg": "#ffffff"
+  },
+  "MOS": {
+   "bg": "#e0b0ff",
+   "fg": "#000000"
+  },
+  "NAC": {
+   "bg": "#f0ee86",
+   "fg": "#000000"
+  },
+  "NOP": {
+   "bg": "#e86220",
+   "fg": "#000000"
+  },
+  "NTK": {
+   "bg": "#a4bf8b",
+   "fg": "#ffffff"
+  },
+  "OCP": {
+   "bg": "#00bfff",
+   "fg": "#ffffff"
+  },
+  "OLY": {
+   "bg": "#4584c4",
+   "fg": "#000000"
+  },
+  "POA": {
+   "bg": "#f28500",
+   "fg": "#000000"
+  },
+  "PRE": {
+   "bg": "#8674a1",
+   "fg": "#ffffff"
+  },
+  "QUB": {
+   "bg": "#00918c",
+   "fg": "#ffffff"
+  },
+  "RAC": {
+   "bg": "#15ae69",
+   "fg": "#ffffff"
+  },
+  "SHM": {
+   "bg": "#fbec5d",
+   "fg": "#000000"
+  },
+  "SHS": {
+   "bg": "#f6a600",
+   "fg": "#ffffff"
+  },
+  "SHT": {
+   "bg": "#bb7796",
+   "fg": "#ffffff"
+  },
+  "SHW": {
+   "bg": "#ffd280",
+   "fg": "#6b4513"
+  },
+  "SIH": {
+   "bg": "#7fffd4",
+   "fg": "#000000"
+  },
+  "SKM": {
+   "bg": "#669933",
+   "fg": "#ffffff"
+  },
+  "SKW": {
+   "bg": "#191970",
+   "fg": "#ffffff"
+  },
+  "SOH": {
+   "bg": "#74b11b",
+   "fg": "#ffffff"
+  },
+  "SSP": {
+   "bg": "#016258",
+   "fg": "#ffffff"
+  },
+  "STW": {
+   "bg": "#ffc0cb",
+   "fg": "#000000"
+  },
+  "SUN": {
+   "bg": "#808080",
+   "fg": "#c0c0c0"
+  },
+  "SUW": {
+   "bg": "#d08a00",
+   "fg": "#000000"
+  },
+  "SWH": {
+   "bg": "#ffcc00",
+   "fg": "#000000"
+  },
+  "SYP": {
+   "bg": "#8b7ba0",
+   "fg": "#000000"
+  },
+  "TAK": {
+   "bg": "#bb2200",
+   "fg": "#ffffff"
+  },
+  "TAP": {
+   "bg": "#976e9a",
+   "fg": "#ffffff"
+  },
+  "TAW": {
+   "bg": "#05117e",
+   "fg": "#ffffff"
+  },
+  "TIH": {
+   "bg": "#ff7d00",
+   "fg": "#000000"
+  },
+  "TIK": {
+   "bg": "#dcd144",
+   "fg": "#000000"
+  },
+  "TIS": {
+   "bg": "#fc8a17",
+   "fg": "#000000"
+  },
+  "TKO": {
+   "bg": "#e60012",
+   "fg": "#ffffff"
+  },
+  "TKW": {
+   "bg": "#a9e2f3",
+   "fg": "#000000"
+  },
+  "TSH": {
+   "bg": "#48d1cc",
+   "fg": "#000000"
+  },
+  "TST": {
+   "bg": "#ffef00",
+   "fg": "#000000"
+  },
+  "TSW": {
+   "bg": "#bb2200",
+   "fg": "#ffffff"
+  },
+  "TSY": {
+   "bg": "#a1c6ca",
+   "fg": "#000000"
+  },
+  "TUC": {
+   "bg": "#6a5acd",
+   "fg": "#000000"
+  },
+  "TUM": {
+   "bg": "#035f94",
+   "fg": "#ffffff"
+  },
+  "TWH": {
+   "bg": "#a2b741",
+   "fg": "#ffffff"
+  },
+  "TWO": {
+   "bg": "#c89f05",
+   "fg": "#ffffff"
+  },
+  "TWW": {
+   "bg": "#a81c07",
+   "fg": "#ffffff"
+  },
+  "UNI": {
+   "bg": "#00bfff",
+   "fg": "#ffffff"
+  },
+  "WAC": {
+   "bg": "#e1eb2b",
+   "fg": "#000000"
+  },
+  "WCH": {
+   "bg": "#ffff00",
+   "fg": "#000000"
+  },
+  "WHA": {
+   "bg": "#aecff0",
+   "fg": "#000000"
+  },
+  "WKS": {
+   "bg": "#954535",
+   "fg": "#ffffff"
+  },
+  "WTS": {
+   "bg": "#ffff00",
+   "fg": "#000000"
+  },
+  "YAT": {
+   "bg": "#ffef00",
+   "fg": "#000000"
+  },
+  "YMT": {
+   "bg": "#cccccc",
+   "fg": "#000000"
+  },
+  "YUL": {
+   "bg": "#40f5f5",
+   "fg": "#000000"
+  }
+ }
+}

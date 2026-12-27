@@ -42,46 +42,48 @@ MIT 授權全文見上游 repo 的 `LICENSE`。使用或再分發時請保留本
 - 本專案**唔包含任何港鐵官方內部數據**（無時間表、無 Duty Sheet、無更份、無官方運行時間、無渡線及技術設施資料）。車站顏色取自公開維基百科模板，見第 5 節。
 - 列車位置係**由公開到站倒數推算**，並非港鐵官方即時定位，請勿用於任何安全關鍵用途。
 
-## 5. 車站顏色（`assets/station-colors.js`）
+## 5. 車站顏色（`assets/station-colors.js`、`data/station-colors.json`）
 
-`assets/station-colors.js` 嘅 27 個屯馬綫車站底色／字色，同埋屯馬綫路綫色 `#9a3b26`，逐筆抄自**中文維基百科**嘅公開內容：
+`assets/station-colors.js` 嘅 27 個屯馬綫車站底色／字色、`ALL_STATION_COLORS`（全港鐵 10 條重鐵綫 98 個獨立車站），以及 `data/station-colors.json` 同各路綫代表色，逐筆抄自**中文維基百科**嘅公開內容：
 
 - `Module:Adjacent stations/港鐵` — <https://zh.wikipedia.org/wiki/Module:Adjacent_stations/港鐵>
 - `Template:港鐵車站顏色` — <https://zh.wikipedia.org/wiki/Template:%E6%B8%AF%E9%90%B5%E8%BB%8A%E7%AB%99%E9%A1%8F%E8%89%B2>
 - **授權**：Creative Commons Attribution-ShareAlike 4.0 International (CC BY-SA 4.0) — <https://creativecommons.org/licenses/by-sa/4.0/deed.zh-hant>
 
-改作聲明（adaptation）：原表格只係「站名 → 底色／字色」嘅對應；本專案將佢哋轉成以車站代碼為鍵嘅 JavaScript 常數，並另外加入 `capsuleColor()`，喺**唔改色相與飽和度**嘅前提下只調整亮度，使半透明（`0.7`）上色後同頁面底色嘅對比達到 WCAG 非文字對比 3:1。因此顯示用嘅 hex 可能同原始表格略有出入，原始數值完整保留喺 [`docs/mtr_code_artifact.md`](docs/mtr_code_artifact.md)。來源資料僅限上述公開頁面，冇使用任何港鐵內部規格書、設計手冊或圖檔。
+改作聲明（adaptation）：原表格只係「站名 → 底色／字色」嘅對應；本專案將佢哋轉成以車站代碼為鍵嘅資料檔與 JavaScript 常數，並另外加入 `capsuleColor()`（喺**唔改色相與飽和度**嘅前提下只調整亮度，使半透明 `0.7` 上色後對比達到 WCAG 非文字對比 3:1）及 `cardHeaderPalette()`（為車站卡標題自動揀選高對比文字色並保護每粒馬賽克磚同灰縫合成色 ≥ 4.5:1 WCAG AA）。來源資料僅限上述公開頁面，冇使用任何港鐵內部規格書、設計手冊或圖檔。
 
 再分發或公開衍生版本時，須按 CC BY-SA 4.0 署名並沿用相同授權；瀏覽器端嘅署名由頁尾「車站顏色來自 維基百科（CC BY-SA 4.0）」連結承擔。
 
-## 6. 車站無障礙設施、公開票價、輕鐵及接駁巴士資料（`data/tml-stations-info.json`）
+## 6. 車站無障礙設施、公開票價、輕鐵及接駁巴士資料（`data/tml-stations-info.json`、`data/stations-info.json`）
 
-`data/tml-stations-info.json` 由 `tools/build_station_info.py` 從**香港特別行政區政府資料一線通（DATA.GOV.HK）**嘅公開資料集抽出：
+`data/tml-stations-info.json`（屯馬綫完整地標版，由 `tools/build_station_info.py` 生成）及 `data/stations-info.json`（全港鐵 10 條重鐵綫 98 站精簡目錄版，由 `tools/build_all_stations_info.py` 生成），從**香港特別行政區政府資料一線通（DATA.GOV.HK）**嘅公開資料集抽出：
 
 - 無障礙資料集：MTR Corporation Limited — Barrier Free Facilities（<https://data.gov.hk/tc-data/dataset/b1c7f064-21e1-4229-984d-f59a9bfeedf5>）
-  - 原始檔：`https://opendata.mtr.com.hk/data/barrier_free_facilities.csv`、`barrier_free_facility_category.csv`、`mtr_lines_and_stations.csv`（伺服器回報 `Last-Modified: Sat, 24 Jun 2023`，站卡照實顯示 **2023-06-24**）。
+  - 原始檔：`https://opendata.mtr.com.hk/data/barrier_free_facilities.csv`、`barrier_free_facility_category.csv`、`mtr_lines_and_stations.csv`（無障礙 CSV 快照 **2023-06-24**，站點列表快照 **2023-11-21**；官方檔未涵蓋馬場站 `RAC`，故該站設施留空）。
 - 票價、輕鐵及港鐵巴士公開資料檔：
-  - `https://opendata.mtr.com.hk/data/mtr_lines_fares.csv`（屯馬綫 27 站對稱公開票價）
-  - `https://opendata.mtr.com.hk/data/light_rail_routes_and_stops.csv`（新界西北 4 個轉乘站停靠之輕鐵路綫編號）
-  - `https://opendata.mtr.com.hk/data/mtr_bus_routes.csv`（路綫名稱列明屯馬綫車站之港鐵接駁巴士）
-- 改作聲明（adaptation）：無障礙設施只保留屯馬綫 27 站、`Value = Y` 嘅項目，精簡為 `k`／`g`／`zh`／`cat`／`exitsZh` 並還原 HTML entity（來源中文名稱原文照錄）；票價壓縮為 27 站上三角矩陣 `fares`（351 組無序站對 × 7 項票種）；輕鐵與接駁巴士整理為各站 `lightRail[]` 及 `mtrBus[]`。
-- 車站卡內嘅 PDF 連結指向港鐵公開檔案（`https://www.mtr.com.hk/archive/{ch|en}/services/{layouts|maps}/{站碼}.pdf`），本專案**只提供連結，唔儲存或再分發 PDF 內容**。
+  - `https://opendata.mtr.com.hk/data/mtr_lines_fares.csv`（9 條重鐵綫對稱公開票價，快照 **2026-04-02**）
+  - `https://opendata.mtr.com.hk/data/airport_express_fares.csv`（機場快綫 4 欄公開票價，快照 **2025-06-21**；未提供市區短程如香港↔九龍／青衣，故標記為 `null`）
+  - `https://opendata.mtr.com.hk/data/light_rail_routes_and_stops.csv`（輕鐵轉乘路綫編號）
+  - `https://opendata.mtr.com.hk/data/mtr_bus_routes.csv`（港鐵接駁巴士路綫）
+- 各綫月台編號由公開實時 API `getSchedule.php` 嘅 10 日實錄（2026-12-17 至 2026-12-26）交叉核實，共涵蓋全部 121 個「路綫–車站」組合。
+- 改作聲明（adaptation）：無障礙設施保留 `Value = Y` 項目並還原 HTML entity；全綫版以 `catalog` 目錄去重壓縮為 `[代碼, 出口文字]`；票價壓縮為各綫上三角矩陣（9 綫 7 欄、機場快綫 4 欄；官方無數據之站對留 `null`）。
+- 車站卡內嘅 PDF 連結指向港鐵公開檔案（`https://www.mtr.com.hk/archive/{ch|en}/services/{layouts|maps}/{站碼}.pdf`），全 98 站已核實 HTTP 200；本專案**只提供連結，唔儲存或再分發 PDF 內容**。
 - 本專案唔包含任何港鐵官方內部數據；上述檔案均屬 DATA.GOV.HK 公開資料集，唔係內部規格。
 
 使用或再分發此檔案時，須清楚標示資料來源，並鳴謝香港特別行政區政府、相關機構（港鐵）及 DATA.GOV.HK；瀏覽器端嘅署名由頁尾「車站資料來自 data.gov.hk」連結及站卡底部來源列承擔。
 
-## 7. 出口資料與周邊地圖標籤（`data/tml-stations-info.json`）
+## 7. 出口資料與周邊地圖標籤（`data/tml-stations-info.json`、`data/stations-info.json`）
 
-`data/tml-stations-info.json` 嘅 `stations[code].exits[]` 由兩個公開來源組成：
+`stations[code].exits[]` 由公開來源組成（其餘 9 綫只含 OpenStreetMap 出口節點，未涵蓋地政總署逐出口地標清單，絕不憑空估填）：
 
 ### 7.1 出口節點與座標 — OpenStreetMap（ODbL）
 
-- **來源**：OpenStreetMap，經 Overpass API（`https://overpass-api.de/api/interpreter`）或官方 OpenStreetMap API v0.6（`https://api.openstreetmap.org/api/0.6/map.json`）讀取 `railway=subway_entrance` 及相關出入口節點。
+- **來源**：OpenStreetMap，經 Overpass API（`https://overpass.kumi.systems/api/interpreter`、`https://overpass-api.de/api/interpreter`）或官方 OpenStreetMap API v0.6（`https://api.openstreetmap.org/api/0.6/map.json`）讀取 `railway=subway_entrance` 及相關出入口節點。
 - **授權**：Open Database License (ODbL) 1.0 — <https://www.openstreetmap.org/copyright>；**© OpenStreetMap contributors**。
 - 站卡顯示「出口資料來自 OpenStreetMap（© OpenStreetMap contributors）」。
 - 抓取日期記錄喺資料檔 `meta.osmSnapshot`。
 
-### 7.2 周邊建築／地標標籤 — 地政總署 Lands Department
+### 7.2 周邊建築／地標標籤 — 地政總署 Lands Department（屯馬綫）
 
 - **來源**：地政總署 Map API — Vector Map Label API（`https://mapapi.hkmapservice.gov.hk/gs/api/v1.0.0/vt/label/hk/{lang}/WGS84/tile/{z}/{y}/{x}.pbf`），只讀取文字標籤；文件見 <https://portal.csdi.gov.hk/csdi-webpage/apidoc/VectorMapLabelAPI>。
 - **條款**：資料一線通／空間數據共享平台（CSDI Portal）使用條款 <https://portal.csdi.gov.hk/csdi-webpage/doc/TNC>（2026-12-11 核對）。條款要求：須清楚標示香港特別行政區政府及 CSDI Portal 為資料來源，並鳴謝政府及相關機構對資料及其一切副本嘅知識產權；Map API 另要求喺**地圖版面**標示 Lands Department 標誌及版權聲明 **「Map from Lands Department」**。

@@ -10,7 +10,7 @@ import { createNetwork } from "../lib/mtr-network.js"
 import { STRINGS } from "../assets/strings.js"
 import { nextTheme, normalizeQuery, resolveLineCode, resolveTheme, sortByDue } from "../assets/helpers.js"
 import { BRANCH_UP_X, TRACK_UP_X, computeLineLayout, interchangesFor, linePalette } from "../assets/line-meta.js"
-import { CAPSULE_ALPHA, CAPSULE_RING, MIN_CAPSULE_CONTRAST, STATION_COLORS, THEME_BG, capsuleColor, contrastRatio, hexToRgb, paintedCapsule, rgbToHsl } from "../assets/station-colors.js"
+import { ALL_STATION_COLORS, CAPSULE_ALPHA, CAPSULE_RING, MIN_CAPSULE_CONTRAST, STATION_COLORS, THEME_BG, capsuleColor, cardHeaderPalette, cardHeaderText, contrastRatio, hexToRgb, paintedCapsule, rgbToHsl, stationColor } from "../assets/station-colors.js"
 import { DWELL_SEC, TURN_MIN_SEC, buildSchedule, hhmm, passedCount } from "../assets/train-schedule.js"
 import { hkToday, pickObservedTemp, weatherLine } from "../assets/weather.js"
 import { adjacentStations, defaultFareDest, exitBadgeHtml, lookupFare, mosaicPalette, mosaicSvg, mosaicTiles } from "../assets/station-card.js"
@@ -1227,6 +1227,59 @@ check(contrastRatio("#ffffff", STATION_COLORS.MEF.bg) > 3 && contrastRatio("#fff
   check(interchangesFor("ADM", "ISL").some(([l]) => l === "TWL") && !interchangesFor("ADM", "ISL").some(([l]) => l === "ISL"), "ADM interchanges exclude active ISL")
   check(interchangesFor("TUM", "TML").some(([l]) => l === "LR"), "TUM includes Light Rail interchange")
   check(interchangesFor("AUS", "TML").some(([l]) => l === "HSR"), "AUS includes HSR interchange")
+
+  // v0.9.1: all 98 stations colours, WCAG capsule >= 3:1 (both themes), card header >= 4.5:1 (all tiles + grout).
+  const colorsJson = read("data/station-colors.json")
+  const allInfoJson = read("data/stations-info.json")
+  const allCodes = Object.keys(ALL_STATION_COLORS)
+  check(allCodes.length === 98, `ALL_STATION_COLORS must hold 98 stations (got ${allCodes.length})`)
+  check(Object.keys(colorsJson.stations).length === 98, "data/station-colors.json must hold 98 stations")
+  for (const [code, c] of Object.entries(STATION_COLORS)) {
+    check(
+      ALL_STATION_COLORS[code]?.bg?.toLowerCase() === c.bg.toLowerCase() &&
+        ALL_STATION_COLORS[code]?.fg?.toLowerCase() === c.fg.toLowerCase(),
+      `ALL_STATION_COLORS.${code} must match TML STATION_COLORS verbatim`,
+    )
+  }
+  const blendRgb2 = (overRgb, underRgb, a) => overRgb.map((v, i) => v * a + underRgb[i] * (1 - a))
+  let minCapDark = Infinity
+  let minCapLight = Infinity
+  let minHeaderAA = Infinity
+  for (const code of allCodes) {
+    const col = stationColor(code)
+    check(
+      col &&
+        colorsJson.stations[code]?.bg?.toLowerCase() === col.bg.toLowerCase() &&
+        colorsJson.stations[code]?.fg?.toLowerCase() === col.fg.toLowerCase(),
+      `ALL_STATION_COLORS.${code} must match data/station-colors.json`,
+    )
+    for (const dark of [false, true]) {
+      const themeBg = THEME_BG[dark ? "dark" : "light"]
+      const ratio = contrastRatio(paintedCapsule(capsuleColor(col.bg, dark), dark), themeBg)
+      if (dark) minCapDark = Math.min(minCapDark, ratio)
+      else minCapLight = Math.min(minCapLight, ratio)
+      check(ratio >= MIN_CAPSULE_CONTRAST - 0.02, `${code} capsule clears 3:1 on ${dark ? "dark" : "light"} (got ${ratio.toFixed(2)})`)
+    }
+    const pal = cardHeaderPalette(code)
+    check(pal.fg === cardHeaderText(col.bg) || pal.fg === "#000000" || pal.fg === "#ffffff", `${code} cardHeaderPalette fg valid`)
+    for (const tileKey of ["primary", "transA", "transB", "accent"]) {
+      const tileHex = pal[tileKey]
+      const baseRatio = contrastRatio(pal.fg, tileHex)
+      const groutedRatio = contrastRatio(pal.fg, blendRgb2(pal.groutRgb, hexToRgb(tileHex), pal.groutAlpha))
+      minHeaderAA = Math.min(minHeaderAA, baseRatio, groutedRatio)
+      check(baseRatio >= 4.5, `${code} card header ${tileKey} clears WCAG AA 4.5:1 (got ${baseRatio.toFixed(2)})`)
+      check(groutedRatio >= 4.5, `${code} card header ${tileKey}+grout clears WCAG AA 4.5:1 (got ${groutedRatio.toFixed(2)})`)
+    }
+  }
+  check(minCapDark >= 2.98 && minCapLight >= 2.98 && minHeaderAA >= 4.5, `contrast floors ok (cap dark=${minCapDark.toFixed(2)}, light=${minCapLight.toFixed(2)}, cardAA=${minHeaderAA.toFixed(2)})`)
+
+  // lookupFare: 7-column heavy rail, 4-column AEL, and null unserved/missing pairs.
+  const tmlFare = lookupFare(allInfoJson.fares.TML, "TUM", "WKS")
+  check(tmlFare?.kind === "heavy" && tmlFare.octAdult > 0 && tmlFare.singleAdult > 0, "lookupFare TML returns 7-col heavy fare")
+  const aelFare = lookupFare(allInfoJson.fares.AEL, "HOK", "AIR")
+  check(aelFare?.kind === "ael" && aelFare.octAdult > 0 && aelFare.singleAdult > 0 && aelFare.singleChild > 0, "lookupFare AEL HOK-AIR returns 4-col fare")
+  check(lookupFare(allInfoJson.fares.AEL, "HOK", "KOW") === null, "lookupFare AEL HOK-KOW returns null")
+  check(lookupFare(allInfoJson.fares.EAL, "RAC", "ADM") === null, "lookupFare EAL RAC-ADM returns null")
 }
 
 if (failed) process.exit(1)

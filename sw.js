@@ -3,7 +3,7 @@
 // handler below passes them straight through — nothing stale is ever replayed
 // while the network is up.
 
-const CACHE = "mtr-traffic-shell-v16"
+const CACHE = "mtr-traffic-shell-v17"
 const SHELL = [
   "./",
   "index.html",
@@ -35,6 +35,8 @@ const SHELL = [
   "data/tml-track.json",
   "data/config.json",
   // Fetched at runtime, so the import graph below cannot find them.
+  "data/station-colors.json",
+  "data/stations-info.json",
   "data/tml-stations-info.json",
   "data/lines/index.json",
   "data/lines/ael.json",

@@ -193,7 +193,7 @@ const bytes = readFileSync(join(root, "data/tml-stations-info.json")).length
 check(bytes <= 250_000, `data/tml-stations-info.json is ${bytes} bytes, over the 250 KB ceiling`)
 
 check(
-  readdirSync(join(root, "data")).sort().join() === "config.json,lines,tml-network.json,tml-stations-info.json,tml-track.json",
+  readdirSync(join(root, "data")).sort().join() === "config.json,lines,station-colors.json,stations-info.json,tml-network.json,tml-stations-info.json,tml-track.json",
   "data/ holds unexpected files",
 )
 
@@ -204,6 +204,9 @@ check(lineIndex.version === 1 && lineIndex.defaultLine === "TML", "data/lines/in
 check(Array.isArray(lineIndex.lines) && lineIndex.lines.map((l) => l.code).sort().join() === expectedLines.join(), "data/lines/index.json must list all 10 MTR heavy rail lines")
 const lineDirFiles = readdirSync(join(root, "data/lines")).sort()
 check(lineDirFiles.join() === ["index.json", ...expectedLines.map((c) => `${c.toLowerCase()}.json`)].sort().join(), "data/lines/ holds unexpected files")
+const allLineStationPairs = new Map()
+const allLineStations = new Set()
+const lineOrders = {}
 for (const entry of lineIndex.lines ?? []) {
   const cfg = read(entry.file)
   check(cfg.line === entry.code, `${entry.file} line code mismatch`)
@@ -211,7 +214,11 @@ for (const entry of lineIndex.lines ?? []) {
   check(cfg.physics?.speedCapKmh > 60 && cfg.physics?.auditSpeedCapKmh >= cfg.physics?.speedCapKmh, `${entry.file} invalid physics speed caps`)
   const staCodes = Object.keys(cfg.stations ?? {})
   check(staCodes.length === entry.stationCount, `${entry.file} stationCount mismatch`)
+  lineOrders[entry.code] = staCodes
   for (const s of staCodes) {
+    allLineStations.add(s)
+    if (!allLineStationPairs.has(s)) allLineStationPairs.set(s, new Set())
+    allLineStationPairs.get(s).add(entry.code)
     const rec = cfg.stations[s]
     check(rec.tc && rec.en && Number.isFinite(rec.lat) && Number.isFinite(rec.lng), `${entry.file} station ${s} invalid`)
     check(rec.lat > 22.1 && rec.lat < 22.6 && rec.lng > 113.8 && rec.lng < 114.5, `${entry.file} station ${s} outside Hong Kong`)
@@ -239,5 +246,108 @@ for (const entry of lineIndex.lines ?? []) {
   }
 }
 
+// All-line station colours: data/station-colors.json (98 stations, CC BY-SA 4.0).
+const allColors = read("data/station-colors.json")
+check(allColors.meta?.version === 1 && allColors.meta?.license === "CC BY-SA 4.0", "station-colors.json meta missing version/license")
+check(/^\d{4}-\d{2}-\d{2}$/.test(allColors.meta?.builtAt ?? ""), "station-colors.json meta.builtAt must be a date")
+const colorCodes = Object.keys(allColors.stations ?? {})
+check(colorCodes.length === 98 && allLineStations.size === 98, `expected 98 unique stations, got colors=${colorCodes.length} lines=${allLineStations.size}`)
+for (const code of allLineStations) {
+  const c = allColors.stations?.[code]
+  check(c && /^#[0-9a-f]{6}$/i.test(c.bg ?? "") && /^#[0-9a-f]{6}$/i.test(c.fg ?? ""), `station-colors.json missing or invalid hex for ${code}`)
+}
+// Cross-check TML 27 colors verbatim against assets/station-colors.js STATION_COLORS.
+const scSource = readFileSync(join(root, "assets/station-colors.js"), "utf8")
+const tmlBlock = scSource.match(/export const STATION_COLORS = \{([\s\S]*?)\n\}/)?.[1] ?? ""
+for (const m of tmlBlock.matchAll(/([A-Z]{3}): \{ bg: "(#[0-9a-f]{6})", fg: "(#[0-9a-f]{6})" \}/gi)) {
+  const [, code, bg, fg] = m
+  const got = allColors.stations?.[code]
+  check(got?.bg?.toLowerCase() === bg.toLowerCase() && got?.fg?.toLowerCase() === fg.toLowerCase(), `station-colors.json ${code} diverges from TML STATION_COLORS`)
+}
+
+// All-line compact station info: data/stations-info.json.
+const allInfo = read("data/stations-info.json")
+const allInfoBytes = readFileSync(join(root, "data/stations-info.json")).length
+check(allInfoBytes <= 300_000, `data/stations-info.json is ${allInfoBytes} bytes, over the 300 KB ceiling`)
+check(allInfo.meta?.version === 1, "stations-info.json must declare version 1")
+for (const key of ["builtAt", "snapshot", "linesSnapshot", "faresSnapshot", "aelFaresSnapshot", "osmSnapshot"]) {
+  check(/^\d{4}-\d{2}-\d{2}$/.test(allInfo.meta?.[key] ?? ""), `stations-info.json meta.${key} must be a date`)
+}
+check(allInfo.meta?.attribution?.osm?.license === "ODbL 1.0", "stations-info.json OSM licence must be ODbL 1.0")
+const catalogKeys = Object.keys(allInfo.catalog ?? {})
+check(catalogKeys.length >= 30, `stations-info.json catalog has only ${catalogKeys.length} entries`)
+for (const [k, v] of Object.entries(allInfo.catalog ?? {})) {
+  check(/^[A-Z]{2}[A-Za-z]{0,2}\d$/.test(k), `stations-info.json bad catalog key ${k}`)
+  check(groups.has(v.g) && typeof v.cat === "string" && v.cat.length > 0 && typeof v.zh === "string" && v.zh.length > 0 && v.zh !== k, `stations-info.json bad catalog entry ${k}`)
+}
+const allInfoCodes = Object.keys(allInfo.stations ?? {})
+check(allInfoCodes.length === 98 && [...allLineStations].every((c) => allInfoCodes.includes(c)), "stations-info.json must cover all 98 unique stations")
+let platPairs = 0
+let allFacTotal = 0
+let allExitTotal = 0
+for (const code of allInfoCodes) {
+  const st = allInfo.stations[code]
+  const lower = code.toLowerCase()
+  check(code === "RAC" ? st.id === null : Number.isInteger(st.id), `stations-info.json ${code} invalid id`)
+  check(Array.isArray(st.lines) && st.lines.length >= 1, `stations-info.json ${code} missing lines`)
+  for (const key of ["layoutZh", "mapZh"]) {
+    check(typeof st.links?.[key] === "string" && pdfPath.test(st.links[key]), `stations-info.json ${code} ${key} must be verified archive PDF`)
+  }
+  check(st.links?.layoutZh?.endsWith(`/layouts/${lower}.pdf`) && st.links?.mapZh?.endsWith(`/maps/${lower}.pdf`), `stations-info.json ${code} PDF link mismatch`)
+  for (const [key, val] of Object.entries(st.links ?? {})) {
+    check(typeof val === "string" && /^https:\/\//.test(val), `stations-info.json ${code} link ${key} must be https`)
+  }
+  const expLines = allLineStationPairs.get(code) ?? new Set()
+  for (const ln of expLines) {
+    const plat = st.platforms?.[ln]
+    check(plat && Array.isArray(plat.UP) && Array.isArray(plat.DOWN) && (plat.UP.length > 0 || plat.DOWN.length > 0), `stations-info.json ${code} missing empirical platforms for ${ln}`)
+    platPairs += 1
+  }
+  const facs = st.facilities ?? []
+  check(Array.isArray(facs) && (code === "RAC" ? facs.length === 0 : facs.length >= 10), `stations-info.json ${code} unexpected facility count ${facs.length}`)
+  for (const f of facs) {
+    check(Array.isArray(f) && f.length === 2 && allInfo.catalog[f[0]] && (f[1] === null || typeof f[1] === "string"), `stations-info.json ${code} bad facility tuple`)
+  }
+  allFacTotal += facs.length
+  const stExits = st.exits ?? []
+  check(Array.isArray(stExits) && stExits.length >= 1, `stations-info.json ${code} must have >= 1 exit`)
+  for (const e of stExits) {
+    check(/^[A-Z]\d{0,2}$/.test(e.id ?? "") && typeof e.name === "string" && e.name.length > 0, `stations-info.json ${code} bad exit ${e.id}`)
+  }
+  allExitTotal += stExits.length
+}
+check(platPairs === 121, `expected 121 line-station platform records, got ${platPairs}`)
+for (const ln of expectedLines) {
+  const f = allInfo.fares?.[ln]
+  const n = lineOrders[ln]?.length ?? 0
+  check(f && Array.isArray(f.order) && f.order.length === n, `stations-info.json fares.${ln} order mismatch`)
+  check(Array.isArray(f?.fields) && (ln === "AEL" ? f.fields.length === 4 : f.fields.length === 7), `stations-info.json fares.${ln} fields mismatch`)
+  check(Array.isArray(f?.matrix) && f.matrix.length === n, `stations-info.json fares.${ln} matrix row count mismatch`)
+  for (let i = 0; i < n; i += 1) {
+    const row = f.matrix[i] ?? []
+    check(row.length === n - 1 - i, `stations-info.json fares.${ln} row ${i} length mismatch`)
+    for (const tuple of row) {
+      if (tuple === null) continue
+      const cols = ln === "AEL" ? 4 : 7
+      check(Array.isArray(tuple) && tuple.length === cols && tuple.every((v) => Number.isFinite(v) && v > 0 && v < 250), `stations-info.json fares.${ln} invalid tuple`)
+    }
+  }
+}
+const aelOrder = allInfo.fares?.AEL?.order ?? []
+const aelPair = (a, b) => {
+  const i = aelOrder.indexOf(a), j = aelOrder.indexOf(b)
+  const [lo, hi] = i < j ? [i, j] : [j, i]
+  return allInfo.fares?.AEL?.matrix?.[lo]?.[hi - lo - 1]
+}
+check(aelPair("HOK", "KOW") === null && aelPair("HOK", "TSY") === null && aelPair("KOW", "TSY") === null, "AEL unserved city pairs must be null")
+check(Array.isArray(aelPair("HOK", "AIR")) && aelPair("HOK", "AIR").length === 4, "AEL HOK-AIR must have 4-column fare")
+const ealOrder = allInfo.fares?.EAL?.order ?? []
+const ealPair = (a, b) => {
+  const i = ealOrder.indexOf(a), j = ealOrder.indexOf(b)
+  const [lo, hi] = i < j ? [i, j] : [j, i]
+  return allInfo.fares?.EAL?.matrix?.[lo]?.[hi - lo - 1]
+}
+check(ealPair("RAC", "ADM") === null, "EAL RAC fare pair must be null (absent from official CSV)")
+
 if (failed) process.exit(1)
-console.log(`✓ data ok: ${codes.length} stations, ${total.toFixed(2)} km, station info ${infoCodes.length} stations / ${infoCodes.reduce((n, code) => n + info.stations[code].facilities.length, 0)} facilities / ${allExits.length} exits (${withCoords} with coordinates) / ${allLandmarks.length} landmarks / ${farePairs} fare pairs (${bytes} bytes, snapshot ${info.meta.snapshot}), ${lineIndex.lines.length} line configs ok`)
+console.log(`✓ data ok: ${codes.length} stations, ${total.toFixed(2)} km, TML info ${infoCodes.length} stations / ${infoCodes.reduce((n, code) => n + info.stations[code].facilities.length, 0)} facilities / ${allExits.length} exits / ${allLandmarks.length} landmarks / ${farePairs} fare pairs (${bytes} bytes), all-line info ${allInfoCodes.length} stations / ${platPairs} platforms / ${allFacTotal} facilities / ${allExitTotal} exits (${allInfoBytes} bytes), ${lineIndex.lines.length} line configs ok`)
