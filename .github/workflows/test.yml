@@ -5,9 +5,9 @@ name: Test
 on:
   pull_request:
   push:
-    # main, plus the refactor branches, so a pushed branch is checked by its own
+    # main, plus refactor/feat branches, so a pushed branch is checked by its own
     # run and not only by the pull request opened from it.
-    branches: [main, "refactor/*"]
+    branches: [main, "refactor/*", "feat/*"]
   workflow_dispatch:
 
 permissions:
@@ -82,6 +82,39 @@ jobs:
               "movingGhost=" + a.counts.movingGhost + "/30, conservation=" + a.counts.segmentConservation + "/100, " +
               "terminusPresence=" + a.counts.terminusPresence + "/10, visualStandoff=" + a.counts.visualStandoff + "/20, " +
               "total=" + a.totalViolations + "/160");
+          '
+      - name: Multi-line 9-fixture ten-axiom gate
+        run: |
+          node -e '
+            const { execFileSync } = require("node:child_process");
+            const fs = require("node:fs");
+            const path = require("node:path");
+            const dir = "tools/fixtures/multiline";
+            const files = fs.readdirSync(dir).filter((f) => f.endsWith(".jsonl.gz")).sort();
+            if (files.length !== 9) { console.error("expected 9 multi-line fixtures, got " + files.length); process.exit(1); }
+            const ceilings = {
+              AEL: 6, DRL: 4, EAL: 28, ISL: 20, KTL: 10, SIL: 10, TCL: 15, TKL: 15, TWL: 10,
+            };
+            const bad = [];
+            let sumTotal = 0;
+            for (const f of files) {
+              const out = execFileSync("node", ["tools/audit-replay.mjs", path.join(dir, f), "--json"], { encoding: "utf8" });
+              const a = JSON.parse(out);
+              const spd = a.kinds?.segmentConservation?.speed ?? 0;
+              sumTotal += a.totalViolations;
+              for (const k of ["ghostStop", "backwardJump", "terminusTurnaround", "terminusPresence"]) {
+                if (a.counts[k] !== 0) bad.push(a.line + " " + k + " must be 0, got " + a.counts[k]);
+              }
+              if (spd !== 0) bad.push(a.line + " speed must be 0, got " + spd);
+              const lim = ceilings[a.line];
+              if (lim == null) bad.push("unexpected line " + a.line);
+              else if (a.totalViolations > lim) bad.push(a.line + " total must stay <= " + lim + ", got " + a.totalViolations);
+              console.log(a.line + " (" + f + "): passes=" + a.stats.okPasses + "/" + a.stats.totalPasses +
+                " ghost=0 back=0 turn=0 speed=0 termPres=0 total=" + a.totalViolations + "/" + lim);
+            }
+            if (sumTotal > 90) bad.push("multi-line combined total must stay <= 90, got " + sumTotal);
+            if (bad.length) { console.error(bad.join("\n")); process.exit(1); }
+            console.log("multi-line 9-fixture ten-axiom gate OK: combined total=" + sumTotal + "/90");
           '
       - uses: actions/setup-python@v5
         with:

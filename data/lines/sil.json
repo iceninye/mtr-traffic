@@ -1,0 +1,141 @@
+{
+ "line": "SIL",
+ "meta": {
+  "en": "South Island Line",
+  "tc": "南港島綫",
+  "color": "#BAC429"
+ },
+ "source": {
+  "stations": "OpenStreetMap / data.gov.hk public MTR Next Train feed",
+  "license": "ODbL / Public Open Data"
+ },
+ "physics": {
+  "speedCapKmh": 95,
+  "auditSpeedCapKmh": 105,
+  "dwellSec": 30,
+  "mintHorizonMin": 12,
+  "blindMaxMs": 360000,
+  "showWaitTerminusSec": 360
+ },
+ "directions": {
+  "UP": {
+   "dirSign": 1,
+   "origins": [
+    "ADM"
+   ],
+   "primaryDest": "SOH",
+   "labelTc": "往海怡半島",
+   "labelEn": "to South Horizons"
+  },
+  "DOWN": {
+   "dirSign": -1,
+   "origins": [
+    "SOH"
+   ],
+   "primaryDest": "ADM",
+   "labelTc": "往金鐘",
+   "labelEn": "to Admiralty"
+  }
+ },
+ "termini": {
+  "ADM": {
+   "platforms": 2,
+   "inDir": "DOWN",
+   "outDir": "UP"
+  },
+  "SOH": {
+   "platforms": 2,
+   "inDir": "UP",
+   "outDir": "DOWN"
+  }
+ },
+ "optionalStations": [],
+ "stations": {
+  "ADM": {
+   "en": "Admiralty",
+   "tc": "金鐘",
+   "lng": 114.16435,
+   "lat": 22.27942
+  },
+  "OCP": {
+   "en": "Ocean Park",
+   "tc": "海洋公園",
+   "lng": 114.17432,
+   "lat": 22.2487
+  },
+  "WCH": {
+   "en": "Wong Chuk Hang",
+   "tc": "黃竹坑",
+   "lng": 114.16799,
+   "lat": 22.24798
+  },
+  "LET": {
+   "en": "Lei Tung",
+   "tc": "利東",
+   "lng": 114.156,
+   "lat": 22.24184
+  },
+  "SOH": {
+   "en": "South Horizons",
+   "tc": "海怡半島",
+   "lng": 114.14884,
+   "lat": 22.24284
+  }
+ },
+ "routes": [
+  {
+   "id": "SIL-UT",
+   "line": "SIL",
+   "dir": "UP",
+   "stations": [
+    "ADM",
+    "OCP",
+    "WCH",
+    "LET",
+    "SOH"
+   ]
+  },
+  {
+   "id": "SIL-DT",
+   "line": "SIL",
+   "dir": "DOWN",
+   "stations": [
+    "SOH",
+    "LET",
+    "WCH",
+    "OCP",
+    "ADM"
+   ]
+  }
+ ],
+ "edges": [
+  {
+   "from": "ADM",
+   "to": "OCP",
+   "km": 4,
+   "priorSec": 210,
+   "priorSecRev": 210
+  },
+  {
+   "from": "OCP",
+   "to": "WCH",
+   "km": 1.1,
+   "priorSec": 90,
+   "priorSecRev": 90
+  },
+  {
+   "from": "WCH",
+   "to": "LET",
+   "km": 1.5,
+   "priorSec": 150,
+   "priorSecRev": 95
+  },
+  {
+   "from": "LET",
+   "to": "SOH",
+   "km": 0.9,
+   "priorSec": 90,
+   "priorSecRev": 90
+  }
+ ]
+}

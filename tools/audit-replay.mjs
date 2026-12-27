@@ -33,6 +33,7 @@ import { fileURLToPath } from "node:url"
 import { createGunzip } from "node:zlib"
 
 import { createNetwork } from "../lib/mtr-network.js"
+import { readNotice, readSchedule } from "../lib/mtr-schedule.js"
 import { estimateTrains, setChainToleranceMs, setHopModel } from "../lib/mtr-estimate.js"
 import { createModel, measuredHeadways, smoothHeadway } from "../lib/tml-model.js"
 import { createOccupancy, progressKm } from "../lib/mtr-occupancy.js"
@@ -42,29 +43,21 @@ import { buildSchedule, hhmm } from "../assets/train-schedule.js"
 const here = dirname(fileURLToPath(import.meta.url))
 const root = join(here, "..")
 
-const TERMINI = new Set(["TUM", "WKS"])
-const ORIGIN_LANES = [
-  { station: "TUM", dir: "DOWN" },
-  { station: "WKS", dir: "UP" },
-]
 const HEADWAY_EMA_ALPHA = 0.35
 const FRESH_EVIDENCE_MS = 35_000
+const DELAYED_EVIDENCE_MS = 75_000
 const SESSION_GAP_MS = 180_000
 const HKT_OFFSET_MS = 8 * 3_600_000
 // Axiom 6-10 thresholds.
 const BACKWARD_TOL_KM = 0.02
 const GHOST_PREDICT_SEC = 150
 const GHOST_BOARD_MIN_TTNT = 5
-const SPEED_CEIL_KMH = 130
 const TERMINUS_STAGE_KM = 0.25
 const TERMINUS_POPIN_GAP_MS = 45_000
 const VISUAL_STANDOFF_KM = 0.20
 // A platform that announced this service at <= 1 min was looking at the train on it.
 // The grace is tied to that one car's run id (never the whole platform), so a following
-// service on the same headway cannot borrow it. When that reading turns over, the
-// engine's release semantics carry the train across the capsule over the next minute or
-// two: two board cycles is the grace the physical departure needs before the approach
-// rules can call the same overlap a fake stop.
+// service on the same headway cannot borrow it.
 const RELEASE_TRANSITION_MS = 160_000
 // A board refreshes once a minute, so a car within roughly that much ground of a
 // station can be counted on either side of the boundary without disagreeing with
@@ -90,6 +83,7 @@ function usage() {
     "Usage: node tools/audit-replay.mjs <file-or-dir...> [options]",
     "",
     "Options:",
+    "  --line <CODE>         MTR line code (auto-detected from v2 records; default TML)",
     "  --json                Print machine-readable JSON report",
     "  --max-samples <N>     Max sample lines printed per invariant (default: 15)",
     "  --fail-on-violation   Exit with code 1 if any invariant has violations",
@@ -99,6 +93,7 @@ function usage() {
 function parseArgs(argv) {
   const opts = {
     inputs: [],
+    line: null,
     json: false,
     maxSamples: 15,
     failOnViolation: false,
@@ -109,6 +104,14 @@ function parseArgs(argv) {
     if (arg === "-h" || arg === "--help") {
       opts.help = true
       return opts
+    }
+    if (arg === "--line") {
+      opts.line = String(argv[++i] ?? "").toUpperCase()
+      continue
+    }
+    if (arg.startsWith("--line=")) {
+      opts.line = arg.slice(7).toUpperCase()
+      continue
     }
     if (arg === "--json") {
       opts.json = true
@@ -160,10 +163,17 @@ function expandInputs(inputs) {
 // phantom duplicates. Read each file's first record and run them in clock order.
 function recordTime(record) {
   if (!record || typeof record !== "object") return Number.NaN
-  return Number.isFinite(record.recordedAt) ? record.recordedAt : Date.parse(record.observedAt ?? "")
+  if (Number.isFinite(record.recordedAt)) return record.recordedAt
+  for (const field of ["recordedAt", "observedAt", "passStartedAt", "lineStartedAt"]) {
+    if (typeof record[field] === "string") {
+      const ms = Date.parse(record[field])
+      if (Number.isFinite(ms)) return ms
+    }
+  }
+  return Number.NaN
 }
 
-function peekStartTime(filePath) {
+function peekRecord(filePath) {
   return new Promise((resolvePromise, rejectPromise) => {
     const raw = createReadStream(filePath)
     const stream = filePath.endsWith(".gz") ? raw.pipe(createGunzip()) : raw
@@ -183,13 +193,13 @@ function peekStartTime(filePath) {
       let record
       try {
         record = JSON.parse(trimmed)
-      } catch (err) {
-        return finish(Number.NaN)
+      } catch {
+        return finish({ start: Number.NaN, line: null })
       }
       const ms = recordTime(record)
-      if (Number.isFinite(ms)) finish(ms)
+      if (Number.isFinite(ms)) finish({ start: ms, line: record.line ?? null })
     })
-    rl.on("close", () => finish(Number.NaN))
+    rl.on("close", () => finish({ start: Number.NaN, line: null }))
     rl.on("error", (err) => {
       if (!settled) {
         settled = true
@@ -201,10 +211,13 @@ function peekStartTime(filePath) {
 
 async function orderByStartTime(files) {
   const timed = []
-  for (const filePath of files) timed.push({ filePath, start: await peekStartTime(filePath) })
+  for (const filePath of files) {
+    const peek = await peekRecord(filePath)
+    timed.push({ filePath, start: peek.start, line: peek.line })
+  }
   timed.sort((a, b) => (Number.isFinite(a.start) ? a.start : Number.POSITIVE_INFINITY)
     - (Number.isFinite(b.start) ? b.start : Number.POSITIVE_INFINITY))
-  return timed.map((entry) => entry.filePath)
+  return timed
 }
 
 async function* readRecords(filePath) {
@@ -224,25 +237,72 @@ async function* readRecords(filePath) {
   }
 }
 
-function buildObservations(record, model, now) {
-  if (Array.isArray(record.observations) && record.observations.length) {
-    return record.observations.map((o) => ({
+// Adapter for Schema v2.0.1 (object keyed by station code) using production
+// readSchedule() / readNotice() parsers; passes v1 TML fixtures through unchanged.
+function normalizeRecord(record, line, network) {
+  if (Array.isArray(record.boards)) {
+    return {
+      ok: Boolean(record.ok && record.boards.length > 0),
+      notice: record.notice ?? null,
+      boards: record.boards,
+      observations: Array.isArray(record.observations) && record.observations.length ? record.observations : null,
+      delayed: false,
+    }
+  }
+  if (!record.boards || typeof record.boards !== "object") {
+    return { ok: false, notice: null, boards: [], observations: [], delayed: false }
+  }
+  const boards = []
+  const observations = []
+  let realNotice = null
+  let delayed = false
+  for (const [sta, b] of Object.entries(record.boards)) {
+    if (!b || typeof b !== "object" || !b.ok) continue
+    if (Number(b.status) === 0) {
+      const posted = readNotice({ status: b.status, message: b.message, url: b.url })
+      if (posted && !network.isOptional?.(sta)) realNotice = posted
+      continue
+    }
+    if (Number(b.status) !== 1) continue
+    // Silent clockless blackout (curr_time="-") is NOT a fresh empty board.
+    if (!b.curr_time || b.curr_time === "-") continue
+    if (b.isdelay === "Y") delayed = true
+    const wrapped = {
+      status: b.status,
+      isdelay: b.isdelay,
+      curr_time: b.curr_time,
+      sys_time: b.sys_time,
+      message: b.message ?? "",
+      data: { [`${line}-${sta}`]: b },
+    }
+    const parsed = readSchedule(wrapped, line, sta)
+    if (!parsed) continue
+    boards.push(parsed.board)
+    observations.push(...parsed.observations)
+  }
+  return { ok: boards.length > 0, notice: realNotice, boards, observations, delayed }
+}
+
+function buildObservations(norm, line, model, now) {
+  if (Array.isArray(norm.observations) && norm.observations.length) {
+    return norm.observations.map((o) => ({
       ...o,
-      line: o.line ?? "TML",
+      line: o.line ?? line,
       fetchedAt: o.fetchedAt ?? now,
     }))
   }
   const observations = []
-  for (const board of record.boards ?? []) {
+  for (const board of norm.boards ?? []) {
     if (!board || !board.station || !Number.isFinite(board.observedAt)) continue
     for (const tr of board.trains ?? []) {
       const ks = model.km(board.station)
       const kd = model.km(tr.dest)
-      if (ks == null || kd == null || ks === kd) continue
+      if (ks == null || kd == null || tr.dest === board.station) continue
       observations.push({
-        line: board.line ?? "TML",
+        line: board.line ?? line,
         station: board.station,
         dest: tr.dest,
+        dir: tr.dir ?? model.dirOf(board.station, tr.dest),
         plat: tr.plat ?? "",
         seq: tr.seq ?? "",
         ttnt: tr.ttnt,
@@ -261,42 +321,54 @@ function buildObservations(record, model, now) {
   }
   return observations
 }
-// The differential proof itself lives in lib/mtr-occupancy.js, shared with the
-// tracker so the yardstick and the engine read the same physics. What stays here
-// is judge-side only: counting which drawn cars fall inside each proven span.
 
-// Which drawn cars the picture claims are inside the span (order[j], order[i]].
-// The test is topological, not positional: a car belongs to the span whose
-// downstream station it is still heading for (or is standing on), and leaves that
-// span the moment it starts running out of it. That is exactly what the boards
-// claim too — a train between two stations is listed on the far one's board and no
-// longer on the near one's — so the two counts meet on the same convention instead
-// of fighting over the few hundred metres around a platform.
-function spansOf(visible, spans, lanes) {
+// Which drawn cars the picture claims are inside each proven directed span.
+function spansOf(visible, spans, lanes, model, isLinear) {
   for (const span of spans) {
-    const index = lanes[span.dir].index
-    const lo = progressKm(span.dir, span.loKm)
-    const hi = progressKm(span.dir, span.hiKm)
+    const lo = progressKm(span.dir, span.loKm, model)
+    const hi = progressKm(span.dir, span.hiKm, model)
     const inside = []
     const detail = []
     let nearLo = 0
     let nearHi = 0
-    for (const r of visible) {
-      if (r.dir !== span.dir) continue
-      if (!(index.get(r.dest) > span.i)) continue
-      const toIdx = index.get(r.pos.to)
-      if (toIdx == null) continue
-      const here = progressKm(span.dir, r.km)
-      // Cars sitting in this span, including one standing on the far platform.
-      if (toIdx > span.j && toIdx <= span.i) {
-        inside.push(r)
-        detail.push(`${r.id}:${r.pos.phase}@${r.pos.from}->${r.pos.to}`)
-        if (here - lo <= BOUNDARY_GRACE_KM) nearLo += 1
+
+    if (isLinear) {
+      const index = lanes[span.dir].index
+      for (const r of visible) {
+        if (r.dir !== span.dir) continue
+        if (!(index.get(r.dest) > span.i)) continue
+        const toIdx = index.get(r.pos.to)
+        if (toIdx == null) continue
+        const here = progressKm(span.dir, r.km, model)
+        if (toIdx > span.j && toIdx <= span.i) {
+          inside.push(r)
+          detail.push(`${r.id}:${r.pos.phase}@${r.pos.from}->${r.pos.to}`)
+          if (here - lo <= BOUNDARY_GRACE_KM) nearLo += 1
+        }
+        if (toIdx === span.i + 1 && hi - here <= BOUNDARY_GRACE_KM) nearHi += 1
       }
-      // Cars that have just left across the far platform still appear on this
-      // span's downstream board for up to a minute.
-      if (toIdx === span.i + 1 && hi - here <= BOUNDARY_GRACE_KM) nearHi += 1
+    } else {
+      const dag = model.dag(span.dir)
+      const destSet = span.reachableDests ? new Set(span.reachableDests) : null
+      const loSet = new Set(span.loStations ?? [span.lo])
+      for (const r of visible) {
+        if (r.dir !== span.dir) continue
+        if (span.viaRac != null && Boolean(r.viaRacecourse) !== Boolean(span.viaRac)) continue
+        if (destSet && !destSet.has(r.dest)) continue
+        if (!destSet && !dag.canReach(span.hi, r.dest)) continue
+        const here = progressKm(span.dir, r.km, model)
+        const inSpan = r.pos.to === span.hi && (loSet.has(r.pos.from) || span.bridged > 0 && here > lo && here <= hi + 0.05)
+        const inMerged = span.bridged > 0 && here > lo && here <= hi && r.pos.to !== r.dest && dag.canReach(r.pos.to, span.hi)
+        if (inSpan || inMerged || (r.pos.to === span.hi && r.pos.from === span.hi)) {
+          inside.push(r)
+          detail.push(`${r.id}:${r.pos.phase}@${r.pos.from}->${r.pos.to}`)
+          if (here - lo <= BOUNDARY_GRACE_KM) nearLo += 1
+        } else if (r.pos.from === span.hi && r.pos.to !== span.hi && hi - here <= BOUNDARY_GRACE_KM) {
+          nearHi += 1
+        }
+      }
     }
+
     span.visible = inside.length
     span.cars = detail
     span.nearLo = nearLo
@@ -304,6 +376,7 @@ function spansOf(visible, spans, lanes) {
   }
   return spans
 }
+
 async function main() {
   let opts
   try {
@@ -323,26 +396,43 @@ async function main() {
     process.exit(1)
   }
 
-  let files
+  let ordered
   try {
-    files = await orderByStartTime(expandInputs(opts.inputs))
+    ordered = await orderByStartTime(expandInputs(opts.inputs))
   } catch (err) {
     console.error(`Error reading input path: ${err.message}`)
     process.exit(1)
   }
-  if (!files.length) {
+  if (!ordered.length) {
     console.error("No .jsonl.gz or .jsonl files found in the specified input(s).")
     process.exit(1)
   }
+  const files = ordered.map((e) => e.filePath)
+  const line = (opts.line ?? ordered.find((e) => e.line)?.line ?? "TML").toUpperCase()
 
-  const netJson = JSON.parse(readFileSync(join(root, "data/tml-network.json"), "utf8"))
-  const trackJson = JSON.parse(readFileSync(join(root, "data/tml-track.json"), "utf8"))
+  let netJson
+  let trackJson = null
+  if (line === "TML") {
+    netJson = JSON.parse(readFileSync(join(root, "data/tml-network.json"), "utf8"))
+    trackJson = JSON.parse(readFileSync(join(root, "data/tml-track.json"), "utf8"))
+  } else {
+    netJson = JSON.parse(readFileSync(join(root, `data/lines/${line.toLowerCase()}.json`), "utf8"))
+  }
+
   const network = createNetwork(netJson)
   const model = createModel(netJson, trackJson)
   setHopModel((from, to) => model.arrivalGapMinutes(from, to))
 
-  const orderIndex = new Map(model.order.map((code, idx) => [code, idx]))
-  const occupancy = createOccupancy(model)
+  const isLinear = model.dag("DOWN").isLinear && model.dag("UP").isLinear
+  const speedCeilKmh = model.physics?.auditSpeedCapKmh ?? 130
+  const terminiCodes = Object.keys(model.termini ?? {})
+  const originLanes = []
+  for (const dir of ["DOWN", "UP"]) {
+    for (const station of model.origins(dir)) originLanes.push({ station, dir })
+  }
+
+  const occupancy = createOccupancy(model, { freshMs: FRESH_EVIDENCE_MS })
+  const occDelayed = createOccupancy(model, { freshMs: DELAYED_EVIDENCE_MS })
   const lanes = occupancy.lanes
   const edgeTracker = createEdgeTracker(model)
   const tracker = createTracker(model)
@@ -356,7 +446,11 @@ async function main() {
   let prevOriginState = new Map()
   let releaseAnnounce = new Map()
 
+  const terminusStats = {}
+  for (const code of terminiCodes) terminusStats[code] = { excessWait: 0, slotCollision: 0, checked: 0 }
+
   const stats = {
+    line,
     files: files.length,
     totalPasses: 0,
     okPasses: 0,
@@ -371,10 +465,7 @@ async function main() {
       UP: { min: Infinity, max: -Infinity, sum: 0, count: 0 },
       DOWN: { min: Infinity, max: -Infinity, sum: 0, count: 0 },
     },
-    terminus: {
-      WKS: { excessWait: 0, slotCollision: 0, checked: 0 },
-      TUM: { excessWait: 0, slotCollision: 0, checked: 0 },
-    },
+    terminus: terminusStats,
     spans: {
       DOWN: { checked: 0, provenSpans: 0, unprovable: 0, provenCars: 0, drawnCars: 0 },
       UP: { checked: 0, provenSpans: 0, unprovable: 0, provenCars: 0, drawnCars: 0 },
@@ -406,10 +497,6 @@ async function main() {
         continue
       }
 
-      // Reset the shared tracker at every file boundary and whenever the real
-      // recorded clock jumps more than SESSION_GAP_MS in EITHER direction. The
-      // previous forward-only test ran on the clamped `now`, so a backwards
-      // session hand-off slipped through unreset (see expandInputs above).
       const gap = prevRaw != null && Math.abs(raw - prevRaw) > SESSION_GAP_MS
       if (firstInFile || gap) {
         edgeTracker.clear()
@@ -437,7 +524,8 @@ async function main() {
       prevRaw = raw
       prevNow = now
 
-      if (record.notice) {
+      const norm = normalizeRecord(record, line, network)
+      if (norm.notice) {
         stats.noticePasses += 1
         edgeTracker.clear()
         tracker.clear()
@@ -449,26 +537,34 @@ async function main() {
         releaseAnnounce = new Map()
         continue
       }
-      if (!record.ok || !Array.isArray(record.boards) || record.boards.length === 0) {
+      if (!norm.ok || norm.boards.length === 0) {
         stats.failedPasses += 1
         continue
       }
       stats.okPasses += 1
       sessionPass += 1
 
-      const boards = record.boards
-      const observations = buildObservations(record, model, now)
+      const boards = norm.boards
+      const observations = buildObservations(norm, line, model, now)
+      const freshMs = norm.delayed || observations.some((o) => o.delay === true)
+        ? DELAYED_EVIDENCE_MS
+        : FRESH_EVIDENCE_MS
+      const occ = freshMs === DELAYED_EVIDENCE_MS ? occDelayed : occupancy
+
       const readings = []
       for (const o of observations) {
         const ks = model.km(o.station)
         const kd = model.km(o.dest)
-        if (ks == null || kd == null || ks === kd) continue
-        readings.push({ station: o.station, dir: kd > ks ? "DOWN" : "UP", dueAt: o.dueAt, ttnt: o.ttnt })
+        if (ks == null || kd == null || o.dest === o.station) continue
+        const dir = o.dir ?? model.dirOf(o.station, o.dest)
+        if (!dir) continue
+        readings.push({ station: o.station, dir, dueAt: o.dueAt, ttnt: o.ttnt })
       }
-      const freshHw = measuredHeadways(readings)
+      const freshHw = measuredHeadways(readings, {
+        origins: { UP: model.origins("UP"), DOWN: model.origins("DOWN") },
+      })
       for (const dir of ["UP", "DOWN"]) {
         measured[dir] = smoothHeadway(measured[dir], freshHw[dir])
-
         if (Number.isFinite(measured[dir])) {
           const s = stats.headway[dir]
           s.min = Math.min(s.min, measured[dir])
@@ -501,34 +597,30 @@ async function main() {
       const visible = tracker.frame(now)
       stats.visibleSum += visible.length
 
-      // Build per-station fresh board lookups for invariants #2, #3, #4.
+      // Build per-station fresh board lookups for invariants #2, #3, #4, #9, #10.
       const freshBoardStations = new Set()
       const freshBoardNearest = new Map()
       const freshBoardMinRow = new Map()
       const freshBoardMinDue = new Map()
       const freshBoardTimes = new Map()
       for (const board of boards) {
-        if (!board || !Number.isFinite(board.observedAt) || now - board.observedAt > FRESH_EVIDENCE_MS) continue
+        if (!board || !Number.isFinite(board.observedAt) || now - board.observedAt > freshMs) continue
         freshBoardStations.add(board.station)
         const ks = model.km(board.station)
         if (ks == null) continue
         for (const tr of board.trains ?? []) {
           const kd = model.km(tr.dest)
-          if (kd == null || kd === ks || !Number.isFinite(tr.ttnt)) continue
-          const dir = kd > ks ? "DOWN" : "UP"
+          if (kd == null || tr.dest === board.station || !Number.isFinite(tr.ttnt)) continue
+          const dir = tr.dir ?? model.dirOf(board.station, tr.dest)
+          if (!dir) continue
           if (tr.ttnt <= 1) {
-            // Tie the release announcement to the single car the row was looking at: the
-            // closest visible car still aiming at this platform on this service. A
-            // station-wide key would let a following car on the same service coast across
-            // the band on the leader's announcement at morning-rush headways (~2.3 min,
-            // inside the 160 s grace) — precisely the fake press rule 10 exists to catch.
             let announced = null
             let announcedGap = Infinity
             for (const c of visible) {
               if (c.dir !== dir || c.dest !== tr.dest) continue
               if (c.pos.to !== board.station) continue
               if (c.pos.phase !== "run" && c.pos.phase !== "dwell") continue
-              const gap = Math.abs(progressKm(dir, ks) - progressKm(dir, c.km))
+              const gap = Math.abs(progressKm(dir, ks, model) - progressKm(dir, c.km, model))
               if (gap < announcedGap) { announcedGap = gap; announced = c }
             }
             if (announced) releaseAnnounce.set(`${announced.id}|${board.station}`, board.observedAt)
@@ -556,8 +648,7 @@ async function main() {
         if (uniq.length >= 2) freshBoardGapMin.set(key, (uniq[1] - uniq[0]) / 60_000)
       }
 
-      // 1. Mid-line disappearance: non-terminal run vanishes then another matching
-      //    same-dir run reappears within 60 s nearby.
+      // 1. Mid-line disappearance.
       const currVisibleMap = new Map()
       for (const r of visible) {
         currVisibleMap.set(r.id, {
@@ -572,7 +663,7 @@ async function main() {
       }
       for (const [id, prev] of prevVisible) {
         if (currVisibleMap.has(id)) continue
-        const atTerminal = prev.phase === "arrived" || prev.from === prev.dest || TERMINI.has(prev.from)
+        const atTerminal = prev.phase === "arrived" || prev.from === prev.dest || model.isTerminus(prev.from)
         if (!atTerminal) {
           vanished.push({ ...prev, station: prev.from, vanishedAt: now })
         }
@@ -585,13 +676,13 @@ async function main() {
           const dtMs = now - v.vanishedAt
           if (dtMs <= 0 || dtMs > 60_000) return false
           const dtSec = dtMs / 1000
-          const deltaKm = r.dir === "DOWN" ? r.km - v.km : v.km - r.km
+          const deltaKm = progressKm(r.dir, r.km, model) - progressKm(r.dir, v.km, model)
           return deltaKm >= -0.6 && deltaKm <= Math.max(1.2, dtSec * 0.025 + 0.8)
         })
         if (matchIdx >= 0) {
           const [v] = vanished.splice(matchIdx, 1)
           const dtSec = ((now - v.vanishedAt) / 1000).toFixed(0)
-          const deltaKm = (r.dir === "DOWN" ? r.km - v.km : v.km - r.km).toFixed(2)
+          const deltaKm = (progressKm(r.dir, r.km, model) - progressKm(r.dir, v.km, model)).toFixed(2)
           findings.disappearance.push({
             at: now,
             hkt: formatHktDateTime(now),
@@ -603,16 +694,15 @@ async function main() {
       }
       prevVisible = currVisibleMap
 
-      // 2. Missing train: fresh board has ttnt 0 or 1, yet no visible train sits
-      //    in the approaching hop or platform zone.
+      // 2. Missing train.
       for (const [key, minTtnt] of freshBoardNearest) {
         if (minTtnt !== 0 && minTtnt !== 1) continue
         const [station, dir] = key.split("|")
-        const idx = orderIndex.get(station)
-        if (idx == null) continue
         const staKm = model.km(station)
-        const prevSta = dir === "DOWN" ? model.order[idx - 1] : model.order[idx + 1]
-        const hopKm = prevSta ? Math.abs(staKm - model.km(prevSta)) : 1.5
+        if (staKm == null) continue
+        const inEdges = model.dag(dir).inEdges.get(station) ?? []
+        const prevSta = inEdges[0]?.from ?? null
+        const hopKm = prevSta ? (model.hop(prevSta, station)?.km ?? 1.5) : 1.5
         const loKm = minTtnt === 0 ? -Math.max(1.5, hopKm * 0.7) : -Math.max(2.8, hopKm + 0.6)
         const hiKm = minTtnt === 0 ? 0.8 : 0.5
 
@@ -620,9 +710,10 @@ async function main() {
         let nearestDist = Infinity
         for (const r of visible) {
           if (r.dir !== dir) continue
+          if (!isLinear && !model.sameTrack(r.pos, { from: prevSta ?? station, to: station })) continue
           const dist = Math.abs(r.km - staKm)
           if (dist < nearestDist) nearestDist = dist
-          const signed = dir === "DOWN" ? r.km - staKm : staKm - r.km
+          const signed = progressKm(dir, r.km, model) - progressKm(dir, staKm, model)
           if (r.pos.from === station || r.pos.to === station || (signed >= loKm && signed <= hiKm)) {
             covered = true
             break
@@ -640,12 +731,11 @@ async function main() {
         }
       }
 
-      // 3. Ghost stop: parked marker at an intermediate station whose fresh board
-      //    proves the next train is still >= 3 min away.
+      // 3. Ghost stop.
       for (const r of visible) {
         const p = r.pos
         if (p.phase !== "dwell" && p.phase !== "wait" && p.phase !== "arrived") continue
-        if (TERMINI.has(p.from) || p.from === r.dest) continue
+        if (model.isTerminus(p.from) || p.from === r.dest) continue
         if (!freshBoardStations.has(p.from)) continue
         const nearest = freshBoardNearest.get(`${p.from}|${r.dir}`)
         if (nearest != null && nearest >= 3) {
@@ -659,19 +749,21 @@ async function main() {
         }
       }
 
-      // 4. Duplicate bunching: same-dir non-terminal runs closer than 0.5 km while
-      //    local fresh board shows >= 3 min between first two departures (or < SAFE_SPACING_KM).
+      // 4. Duplicate bunching.
       for (const dir of ["UP", "DOWN"]) {
-        const line = visible
-          .filter((r) => r.dir === dir && r.pos.phase !== "arrived" && !(r.pos.phase === "wait" && TERMINI.has(r.pos.from)))
-          .sort((a, b) => a.km - b.km)
-        for (let i = 1; i < line.length; i += 1) {
-          const a = line[i - 1]
-          const b = line[i]
-          const gapKm = b.km - a.km
+        const lineCars = visible
+          .filter((r) => r.dir === dir && r.pos.phase !== "arrived" && !(r.pos.phase === "wait" && model.isTerminus(r.pos.from)))
+          .sort((a, b) => progressKm(dir, a.km, model) - progressKm(dir, b.km, model))
+        for (let i = 1; i < lineCars.length; i += 1) {
+          const a = lineCars[i - 1]
+          const b = lineCars[i]
+          if (!isLinear && !model.sameTrack(a.pos, b.pos)) continue
+          if (!isLinear && Boolean(a.viaRacecourse) !== Boolean(b.viaRacecourse) &&
+              (a.path?.includes("RAC") || b.path?.includes("RAC"))) continue
+          const gapKm = progressKm(dir, b.km, model) - progressKm(dir, a.km, model)
           let localGapMin = null
           for (const sta of [a.pos.to, a.pos.from, b.pos.to, b.pos.from]) {
-            if (!sta || TERMINI.has(sta)) continue
+            if (!sta || model.isTerminus(sta)) continue
             const g = freshBoardGapMin.get(`${sta}|${dir}`)
             if (Number.isFinite(g) && (localGapMin == null || g < localGapMin)) localGapMin = g
           }
@@ -688,7 +780,7 @@ async function main() {
         }
       }
 
-      // 5. Terminus turnaround anomalies at both WKS and TUM.
+      // 5. Terminus turnaround anomalies at every configured terminus.
       const ctx = {
         model,
         network,
@@ -699,9 +791,10 @@ async function main() {
         now,
         runs: visible,
       }
-      for (const term of ["WKS", "TUM"]) {
-        const inDir = term === "WKS" ? "DOWN" : "UP"
-        const oppDir = term === "WKS" ? "UP" : "DOWN"
+      for (const term of terminiCodes) {
+        const cfg = model.termini[term]
+        const inDir = cfg.inDir
+        const oppDir = cfg.outDir
         const hwSec = measured[oppDir] ?? measured[inDir] ?? null
         const maxWaitSec = Math.max(12 * 60, hwSec ? 2.2 * hwSec : 12 * 60)
         const scheduled = []
@@ -740,8 +833,7 @@ async function main() {
         }
       }
 
-      // 6. Backward jump / speed ceiling: the same train id between adjacent
-      //    rounds must only ever gain ground, and never faster than the line can.
+      // 6. Backward jump / speed ceiling.
       const thisFrame = new Map()
       for (const r of visible) {
         thisFrame.set(r.id, {
@@ -753,7 +845,7 @@ async function main() {
         const dtSec = (now - prev.at) / 1000
         if (!(dtSec > 0) || dtSec > FRAME_MATCH_MAX_MS / 1000) continue
         stats.frames.compared += 1
-        const dKm = progressKm(r.dir, r.km) - progressKm(r.dir, prev.km)
+        const dKm = progressKm(r.dir, r.km, model) - progressKm(r.dir, prev.km, model)
         const kmh = (Math.abs(dKm) / dtSec) * 3600
         const sta = r.pos.to || r.pos.from
         if (dKm < -BACKWARD_TOL_KM) {
@@ -764,24 +856,21 @@ async function main() {
             dir: r.dir,
             detail: `${r.id} ${prev.phase}@${prev.from}->${prev.to} ${prev.km.toFixed(3)}km -> ${r.km.toFixed(3)}km (${dKm.toFixed(3)}km in ${dtSec.toFixed(0)}s) dest=${r.dest}`,
           })
-        } else if (kmh > SPEED_CEIL_KMH) {
+        } else if (kmh > speedCeilKmh) {
           findings.segmentConservation.push({
             at: now,
             hkt: formatHktDateTime(now),
             station: sta,
             dir: r.dir,
             kind: "speed",
-            detail: `${r.id} teleported ${dKm.toFixed(2)}km in ${dtSec.toFixed(0)}s = ${kmh.toFixed(0)}km/h > ${SPEED_CEIL_KMH}km/h`,
+            detail: `${r.id} teleported ${dKm.toFixed(2)}km in ${dtSec.toFixed(0)}s = ${kmh.toFixed(0)}km/h > ${speedCeilKmh}km/h`,
           })
         }
       }
       prevFrame = thisFrame
 
-      // 7 + 8. Adjacent-board differential occupancy, then per-car and per-span
-      //      comparisons against what the picture actually draws. A span whose two
-      //      boards cannot separate one offset from the next carries no evidence and
-      //      is counted as unverifiable instead of being blamed on the tracker.
-      const spans = spansOf(visible, occupancy.spans(boards, now), lanes)
+      // 7 + 8. Adjacent-board differential occupancy.
+      const spans = spansOf(visible, occ.spans(boards, now), lanes, model, isLinear)
       for (const span of spans) {
         const s = stats.spans[span.dir]
         s.checked += 1
@@ -794,14 +883,20 @@ async function main() {
         s.drawnCars += span.visible
       }
       const spanFor = (r) => {
-        const idx = lanes[r.dir].index.get(r.pos.to)
-        if (idx == null) return null
-        const here = progressKm(r.dir, r.km)
+        const here = progressKm(r.dir, r.km, model)
         let best = null
         for (const span of spans) {
-          if (span.dir !== r.dir || span.i !== idx || span.proven == null) continue
-          const lo = progressKm(span.dir, span.loKm)
-          const hi = progressKm(span.dir, span.hiKm)
+          if (span.dir !== r.dir || span.proven == null) continue
+          if (isLinear) {
+            const idx = lanes[r.dir].index.get(r.pos.to)
+            if (idx == null || span.i !== idx) continue
+          } else {
+            if (span.hi !== r.pos.to) continue
+            if (span.viaRac != null && Boolean(r.viaRacecourse) !== Boolean(span.viaRac)) continue
+            if (span.reachableDests && !span.reachableDests.includes(r.dest)) continue
+          }
+          const lo = progressKm(span.dir, span.loKm, model)
+          const hi = progressKm(span.dir, span.hiKm, model)
           if (!(here > lo + 0.01 && here <= hi + 0.01)) continue
           if (!best || span.bridged < best.bridged) best = span
         }
@@ -810,9 +905,6 @@ async function main() {
       for (const r of visible) {
         const p = r.pos
         if (p.phase !== "run") continue
-        // A station board never lists a train whose own destination is that station,
-        // so its silence about such a car proves nothing: the same carve-out the
-        // differential and the ghost-stop test already make.
         if (p.to === r.dest) continue
         const nearest = freshBoardNearest.get(`${p.to}|${r.dir}`)
         const span = spanFor(r)
@@ -827,7 +919,7 @@ async function main() {
           })
           continue
         }
-        const clear = progressKm(r.dir, r.km) - progressKm(r.dir, span?.loKm ?? -Infinity) > BOUNDARY_GRACE_KM
+        const clear = progressKm(r.dir, r.km, model) - progressKm(r.dir, span?.loKm ?? -Infinity, model) > BOUNDARY_GRACE_KM
         if (span && span.proven === 0 && clear && span.visible - span.nearLo > span.slack) {
           findings.movingGhost.push({
             at: now,
@@ -841,7 +933,7 @@ async function main() {
       }
       const nearCars = (span) => visible
         .filter((r) => r.dir === span.dir)
-        .map((r) => ({ r, d: progressKm(r.dir, r.km) - progressKm(r.dir, span.hiKm) }))
+        .map((r) => ({ r, d: progressKm(r.dir, r.km, model) - progressKm(r.dir, span.hiKm, model) }))
         .filter((e) => Math.abs(e.d) <= 3.5)
         .sort((a, b) => Math.abs(a.d) - Math.abs(b.d))
         .slice(0, 3)
@@ -871,22 +963,16 @@ async function main() {
         }
       }
 
-      // 9. Terminus presence: origin terminus (TUM DOWN / WKS UP) with fresh
-      //    ttnt <= 2 must hold a staged car (<= 0.25 km) and never suddenly pop
-      //    a car in when the previous poll (<= 45s) already had ttnt <= 3 empty.
-      for (const { station, dir } of ORIGIN_LANES) {
+      // 9. Terminus presence at every origin terminus.
+      for (const { station, dir } of originLanes) {
         const key = `${station}|${dir}`
         const nearest = freshBoardNearest.get(key)
         const originKm = model.km(station)
-        const staged = visible.filter((r) => r.dir === dir && Math.abs(r.km - originKm) <= TERMINUS_STAGE_KM)
+        const staged = visible.filter((r) => r.dir === dir && r.path?.[0] === station && Math.abs(r.km - originKm) <= TERMINUS_STAGE_KM)
         const hasCar = staged.length > 0
         const prevO = prevOriginState.get(key)
         const dueMs = freshBoardMinDue.get(key) ?? null
         if (sessionPass > 1 && nearest != null && nearest <= 2) {
-          // The announced depart minute has already passed: the row lingers on the board
-          // for the rest of the poll cycle after the train physically left, and the
-          // picture leaves with it. Presence is only owed for a departure the board has
-          // not announced yet.
           if (!hasCar && (dueMs == null || dueMs > now)) {
             findings.terminusPresence.push({
               at: now,
@@ -923,28 +1009,20 @@ async function main() {
         })
       }
 
-      // 10. Visual standoff: a train approaching an intermediate station whose
-      //     fresh board reads nearest >= 2 must not press within < 0.20 km
-      //     upstream of that station capsule (prevents fake-stop overlap).
+      // 10. Visual standoff (per-run-id releaseAnnounce preserved from v0.8.1).
       for (const r of visible) {
         const p = r.pos
         if (p.phase !== "run") continue
         const target = p.to
-        if (!target || TERMINI.has(target) || target === r.dest) continue
+        if (!target || model.isTerminus(target) || target === r.dest) continue
         if (!freshBoardStations.has(target)) continue
         const nearest = freshBoardNearest.get(`${target}|${r.dir}`)
         if (nearest == null || nearest < 2) continue
-        // Release transition: the board was looking at this very car — tied by run id at
-        // the moment it announced the service at <= 1 min — within the last two poll
-        // cycles. The engine's release semantics then carry the car across the capsule as
-        // the reading turns over; that overlap is a departure in progress, not a fake stop
-        // pressed onto an empty station. A following car on the same service never earned
-        // the tie, so it cannot ride the leader's announcement.
         const ann = releaseAnnounce.get(`${r.id}|${target}`)
         if (ann != null && now - ann <= RELEASE_TRANSITION_MS) continue
         const staKm = model.km(target)
         if (staKm == null) continue
-        const distUpstream = progressKm(r.dir, staKm) - progressKm(r.dir, r.km)
+        const distUpstream = progressKm(r.dir, staKm, model) - progressKm(r.dir, r.km, model)
         if (distUpstream >= -0.02 && distUpstream < VISUAL_STANDOFF_KM) {
           findings.visualStandoff.push({
             at: now,
@@ -966,6 +1044,7 @@ async function main() {
 
   if (opts.json) {
     console.log(JSON.stringify({
+      line,
       stats: {
         ...stats,
         firstAtHkt: formatHktDateTime(stats.firstAt),
@@ -989,7 +1068,7 @@ async function main() {
     }, null, 2))
   } else {
     console.log("================================================================")
-    console.log("TML Replay Audit — 10 Physical Axioms")
+    console.log(`${line} Replay Audit — 10 Physical Axioms`)
     console.log("================================================================")
     console.log(`Files      : ${stats.files} file(s)`)
     console.log(`Passes     : ${stats.totalPasses} total (${stats.okPasses} ok, ${stats.failedPasses} failed, ${stats.noticePasses} notice, ${stats.sessionGaps} session gaps, ${stats.fileResets} file resets)`)
@@ -1019,9 +1098,9 @@ async function main() {
       const list = findings[key]
       let extra = ""
       if (key === "terminusTurnaround") {
-        const w = stats.terminus.WKS
-        const t = stats.terminus.TUM
-        extra = `WKS(wait=${w.excessWait}, clash=${w.slotCollision}) | TUM(wait=${t.excessWait}, clash=${t.slotCollision})`
+        extra = terminiCodes
+          .map((t) => `${t}(wait=${stats.terminus[t].excessWait}, clash=${stats.terminus[t].slotCollision})`)
+          .join(" | ")
       } else if (list.length) {
         const kinds = [...new Set(list.map((item) => item.kind).filter(Boolean))]
         const kindTag = kinds.length

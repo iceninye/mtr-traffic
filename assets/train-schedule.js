@@ -57,6 +57,7 @@ function monotonic(rows) {
 
 // Which platform face a destination belongs to: the direction the train runs.
 function sideOf(model, from, dest) {
+  if (model.dirOf) return model.dirOf(from, dest)
   const a = model.km(from)
   const b = model.km(dest)
   if (a == null || b == null) return null
@@ -308,7 +309,7 @@ export function buildSchedule(run, ctx) {
     leg,
     return: null,
     term,
-    shortTrip: term !== "TUM" && term !== "WKS",
+    shortTrip: ctx.model.isTerminus ? !ctx.model.isTerminus(term) : (term !== "TUM" && term !== "WKS"),
     returnSource: "none",
     turnSec: null,
     arriveTerm,

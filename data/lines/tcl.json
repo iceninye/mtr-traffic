@@ -1,0 +1,186 @@
+{
+ "line": "TCL",
+ "meta": {
+  "en": "Tung Chung Line",
+  "tc": "東涌綫",
+  "color": "#F7943E"
+ },
+ "source": {
+  "stations": "OpenStreetMap / data.gov.hk public MTR Next Train feed",
+  "license": "ODbL / Public Open Data"
+ },
+ "physics": {
+  "speedCapKmh": 136,
+  "auditSpeedCapKmh": 145,
+  "dwellSec": 30,
+  "mintHorizonMin": 12,
+  "blindMaxMs": 360000,
+  "showWaitTerminusSec": 360
+ },
+ "directions": {
+  "UP": {
+   "dirSign": 1,
+   "origins": [
+    "HOK"
+   ],
+   "primaryDest": "TUC",
+   "labelTc": "往東涌",
+   "labelEn": "to Tung Chung"
+  },
+  "DOWN": {
+   "dirSign": -1,
+   "origins": [
+    "TUC"
+   ],
+   "primaryDest": "HOK",
+   "labelTc": "往香港",
+   "labelEn": "to Hong Kong"
+  }
+ },
+ "termini": {
+  "HOK": {
+   "platforms": 2,
+   "inDir": "DOWN",
+   "outDir": "UP"
+  },
+  "TUC": {
+   "platforms": 2,
+   "inDir": "UP",
+   "outDir": "DOWN"
+  }
+ },
+ "optionalStations": [],
+ "stations": {
+  "HOK": {
+   "en": "Hong Kong",
+   "tc": "香港",
+   "lng": 114.15822,
+   "lat": 22.28467
+  },
+  "KOW": {
+   "en": "Kowloon",
+   "tc": "九龍",
+   "lng": 114.16144,
+   "lat": 22.30426
+  },
+  "OLY": {
+   "en": "Olympic",
+   "tc": "奧運",
+   "lng": 114.16025,
+   "lat": 22.31779
+  },
+  "NAC": {
+   "en": "Nam Cheong",
+   "tc": "南昌",
+   "lng": 114.153593,
+   "lat": 22.326488
+  },
+  "LAK": {
+   "en": "Lai King",
+   "tc": "荔景",
+   "lng": 114.12619,
+   "lat": 22.34834
+  },
+  "TSY": {
+   "en": "Tsing Yi",
+   "tc": "青衣",
+   "lng": 114.10728,
+   "lat": 22.3584
+  },
+  "SUN": {
+   "en": "Sunny Bay",
+   "tc": "欣澳",
+   "lng": 114.02904,
+   "lat": 22.33211
+  },
+  "TUC": {
+   "en": "Tung Chung",
+   "tc": "東涌",
+   "lng": 113.94127,
+   "lat": 22.28918
+  }
+ },
+ "routes": [
+  {
+   "id": "TCL-UT",
+   "line": "TCL",
+   "dir": "UP",
+   "stations": [
+    "HOK",
+    "KOW",
+    "OLY",
+    "NAC",
+    "LAK",
+    "TSY",
+    "SUN",
+    "TUC"
+   ]
+  },
+  {
+   "id": "TCL-DT",
+   "line": "TCL",
+   "dir": "DOWN",
+   "stations": [
+    "TUC",
+    "SUN",
+    "TSY",
+    "LAK",
+    "NAC",
+    "OLY",
+    "KOW",
+    "HOK"
+   ]
+  }
+ ],
+ "edges": [
+  {
+   "from": "HOK",
+   "to": "KOW",
+   "km": 2.6,
+   "priorSec": 150,
+   "priorSecRev": 150
+  },
+  {
+   "from": "KOW",
+   "to": "OLY",
+   "km": 1.6,
+   "priorSec": 90,
+   "priorSecRev": 90
+  },
+  {
+   "from": "OLY",
+   "to": "NAC",
+   "km": 1.6,
+   "priorSec": 90,
+   "priorSecRev": 90
+  },
+  {
+   "from": "NAC",
+   "to": "LAK",
+   "km": 4.2,
+   "priorSec": 150,
+   "priorSecRev": 210
+  },
+  {
+   "from": "LAK",
+   "to": "TSY",
+   "km": 2.8,
+   "priorSec": 150,
+   "priorSecRev": 150
+  },
+  {
+   "from": "TSY",
+   "to": "SUN",
+   "km": 13.7,
+   "priorSec": 390,
+   "priorSecRev": 390
+  },
+  {
+   "from": "SUN",
+   "to": "TUC",
+   "km": 7.4,
+   "priorSec": 360,
+   "priorSecRev": 390
+  }
+ ]
+}

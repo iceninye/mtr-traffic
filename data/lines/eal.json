@@ -1,0 +1,447 @@
+{
+ "line": "EAL",
+ "meta": {
+  "en": "East Rail Line",
+  "tc": "東鐵綫",
+  "color": "#53B7E8"
+ },
+ "source": {
+  "stations": "OpenStreetMap / data.gov.hk public MTR Next Train feed",
+  "license": "ODbL / Public Open Data"
+ },
+ "physics": {
+  "speedCapKmh": 124,
+  "auditSpeedCapKmh": 130,
+  "dwellSec": 30,
+  "mintHorizonMin": 12,
+  "blindMaxMs": 360000,
+  "showWaitTerminusSec": 360
+ },
+ "directions": {
+  "UP": {
+   "dirSign": 1,
+   "origins": [
+    "ADM"
+   ],
+   "primaryDest": "LOW",
+   "labelTc": "往羅湖／落馬洲",
+   "labelEn": "to Lo Wu / Lok Ma Chau"
+  },
+  "DOWN": {
+   "dirSign": -1,
+   "origins": [
+    "LOW",
+    "LMC"
+   ],
+   "primaryDest": "ADM",
+   "labelTc": "往金鐘",
+   "labelEn": "to Admiralty"
+  }
+ },
+ "termini": {
+  "ADM": {
+   "platforms": 2,
+   "inDir": "DOWN",
+   "outDir": "UP"
+  },
+  "LOW": {
+   "platforms": 2,
+   "inDir": "UP",
+   "outDir": "DOWN"
+  },
+  "LMC": {
+   "platforms": 2,
+   "inDir": "UP",
+   "outDir": "DOWN"
+  }
+ },
+ "optionalStations": [
+  "RAC"
+ ],
+ "stations": {
+  "ADM": {
+   "en": "Admiralty",
+   "tc": "金鐘",
+   "lng": 114.16435,
+   "lat": 22.27942
+  },
+  "EXC": {
+   "en": "Exhibition Centre",
+   "tc": "會展",
+   "lng": 114.17531,
+   "lat": 22.28165
+  },
+  "HUH": {
+   "en": "Hung Hom",
+   "tc": "紅磡",
+   "lng": 114.182355,
+   "lat": 22.30189
+  },
+  "MKK": {
+   "en": "Mong Kok East",
+   "tc": "旺角東",
+   "lng": 114.17259,
+   "lat": 22.32202
+  },
+  "KOT": {
+   "en": "Kowloon Tong",
+   "tc": "九龍塘",
+   "lng": 114.17578,
+   "lat": 22.33712
+  },
+  "TAW": {
+   "en": "Tai Wai",
+   "tc": "大圍",
+   "lng": 114.178633,
+   "lat": 22.373093
+  },
+  "SHT": {
+   "en": "Sha Tin",
+   "tc": "沙田",
+   "lng": 114.18691,
+   "lat": 22.38213
+  },
+  "FOT": {
+   "en": "Fo Tan",
+   "tc": "火炭",
+   "lng": 114.1985,
+   "lat": 22.39582
+  },
+  "UNI": {
+   "en": "University",
+   "tc": "大學",
+   "lng": 114.21004,
+   "lat": 22.41366
+  },
+  "TAP": {
+   "en": "Tai Po Market",
+   "tc": "大埔墟",
+   "lng": 114.17039,
+   "lat": 22.44458
+  },
+  "TWO": {
+   "en": "Tai Wo",
+   "tc": "太和",
+   "lng": 114.16118,
+   "lat": 22.45107
+  },
+  "FAN": {
+   "en": "Fanling",
+   "tc": "粉嶺",
+   "lng": 114.13867,
+   "lat": 22.4921
+  },
+  "SHS": {
+   "en": "Sheung Shui",
+   "tc": "上水",
+   "lng": 114.12753,
+   "lat": 22.50162
+  },
+  "LOW": {
+   "en": "Lo Wu",
+   "tc": "羅湖",
+   "lng": 114.11323,
+   "lat": 22.52764
+  },
+  "LMC": {
+   "en": "Lok Ma Chau",
+   "tc": "落馬洲",
+   "lng": 114.06569,
+   "lat": 22.51447
+  },
+  "RAC": {
+   "en": "Racecourse",
+   "tc": "馬場",
+   "lng": 114.2023,
+   "lat": 22.4002
+  }
+ },
+ "routes": [
+  {
+   "id": "EAL-UT-LOW",
+   "line": "EAL",
+   "dir": "UP",
+   "stations": [
+    "ADM",
+    "EXC",
+    "HUH",
+    "MKK",
+    "KOT",
+    "TAW",
+    "SHT",
+    "FOT",
+    "UNI",
+    "TAP",
+    "TWO",
+    "FAN",
+    "SHS",
+    "LOW"
+   ]
+  },
+  {
+   "id": "EAL-UT-LMC",
+   "line": "EAL",
+   "dir": "UP",
+   "stations": [
+    "ADM",
+    "EXC",
+    "HUH",
+    "MKK",
+    "KOT",
+    "TAW",
+    "SHT",
+    "FOT",
+    "UNI",
+    "TAP",
+    "TWO",
+    "FAN",
+    "SHS",
+    "LMC"
+   ]
+  },
+  {
+   "id": "EAL-UT-LOW-RAC",
+   "line": "EAL",
+   "dir": "UP",
+   "routeTag": "RAC",
+   "stations": [
+    "ADM",
+    "EXC",
+    "HUH",
+    "MKK",
+    "KOT",
+    "TAW",
+    "SHT",
+    "RAC",
+    "UNI",
+    "TAP",
+    "TWO",
+    "FAN",
+    "SHS",
+    "LOW"
+   ]
+  },
+  {
+   "id": "EAL-UT-LMC-RAC",
+   "line": "EAL",
+   "dir": "UP",
+   "routeTag": "RAC",
+   "stations": [
+    "ADM",
+    "EXC",
+    "HUH",
+    "MKK",
+    "KOT",
+    "TAW",
+    "SHT",
+    "RAC",
+    "UNI",
+    "TAP",
+    "TWO",
+    "FAN",
+    "SHS",
+    "LMC"
+   ]
+  },
+  {
+   "id": "EAL-DT-LOW",
+   "line": "EAL",
+   "dir": "DOWN",
+   "stations": [
+    "LOW",
+    "SHS",
+    "FAN",
+    "TWO",
+    "TAP",
+    "UNI",
+    "FOT",
+    "SHT",
+    "TAW",
+    "KOT",
+    "MKK",
+    "HUH",
+    "EXC",
+    "ADM"
+   ]
+  },
+  {
+   "id": "EAL-DT-LMC",
+   "line": "EAL",
+   "dir": "DOWN",
+   "stations": [
+    "LMC",
+    "SHS",
+    "FAN",
+    "TWO",
+    "TAP",
+    "UNI",
+    "FOT",
+    "SHT",
+    "TAW",
+    "KOT",
+    "MKK",
+    "HUH",
+    "EXC",
+    "ADM"
+   ]
+  },
+  {
+   "id": "EAL-DT-LOW-RAC",
+   "line": "EAL",
+   "dir": "DOWN",
+   "routeTag": "RAC",
+   "stations": [
+    "LOW",
+    "SHS",
+    "FAN",
+    "TWO",
+    "TAP",
+    "UNI",
+    "RAC",
+    "SHT",
+    "TAW",
+    "KOT",
+    "MKK",
+    "HUH",
+    "EXC",
+    "ADM"
+   ]
+  },
+  {
+   "id": "EAL-DT-LMC-RAC",
+   "line": "EAL",
+   "dir": "DOWN",
+   "routeTag": "RAC",
+   "stations": [
+    "LMC",
+    "SHS",
+    "FAN",
+    "TWO",
+    "TAP",
+    "UNI",
+    "RAC",
+    "SHT",
+    "TAW",
+    "KOT",
+    "MKK",
+    "HUH",
+    "EXC",
+    "ADM"
+   ]
+  }
+ ],
+ "edges": [
+  {
+   "from": "ADM",
+   "to": "EXC",
+   "km": 1.33,
+   "priorSec": 120,
+   "priorSecRev": 120
+  },
+  {
+   "from": "EXC",
+   "to": "HUH",
+   "km": 2.72,
+   "priorSec": 210,
+   "priorSecRev": 210
+  },
+  {
+   "from": "HUH",
+   "to": "MKK",
+   "km": 2.82,
+   "priorSec": 210,
+   "priorSecRev": 150
+  },
+  {
+   "from": "MKK",
+   "to": "KOT",
+   "km": 1.97,
+   "priorSec": 150,
+   "priorSecRev": 150
+  },
+  {
+   "from": "KOT",
+   "to": "TAW",
+   "km": 4.61,
+   "priorSec": 210,
+   "priorSecRev": 210
+  },
+  {
+   "from": "TAW",
+   "to": "SHT",
+   "km": 1.51,
+   "priorSec": 90,
+   "priorSecRev": 90
+  },
+  {
+   "from": "SHT",
+   "to": "FOT",
+   "km": 2.22,
+   "priorSec": 150,
+   "priorSecRev": 150
+  },
+  {
+   "from": "FOT",
+   "to": "UNI",
+   "km": 2.66,
+   "priorSec": 150,
+   "priorSecRev": 150
+  },
+  {
+   "from": "UNI",
+   "to": "TAP",
+   "km": 6.13,
+   "priorSec": 330,
+   "priorSecRev": 330
+  },
+  {
+   "from": "TAP",
+   "to": "TWO",
+   "km": 1.37,
+   "priorSec": 90,
+   "priorSecRev": 90
+  },
+  {
+   "from": "TWO",
+   "to": "FAN",
+   "km": 5.88,
+   "priorSec": 270,
+   "priorSecRev": 270
+  },
+  {
+   "from": "FAN",
+   "to": "SHS",
+   "km": 1.79,
+   "priorSec": 90,
+   "priorSecRev": 150
+  },
+  {
+   "from": "SHS",
+   "to": "LOW",
+   "km": 3.73,
+   "priorSec": 150,
+   "priorSecRev": 150
+  },
+  {
+   "from": "SHS",
+   "to": "LMC",
+   "km": 7.49,
+   "priorSec": 390,
+   "priorSecRev": 390
+  },
+  {
+   "from": "SHT",
+   "to": "RAC",
+   "km": 2.94,
+   "priorSec": 150,
+   "priorSecRev": 150
+  },
+  {
+   "from": "RAC",
+   "to": "UNI",
+   "km": 1.95,
+   "priorSec": 150,
+   "priorSecRev": 180
+  }
+ ]
+}

@@ -153,17 +153,21 @@ const expect = (name, ok, detail = "") => { protocol.push([name, ok, detail]) }
   const train = out?.board?.trains?.[0]
   expect("plain row parses", out?.observations?.length === 1 && train.ttnt === 3 && train.plat === "2" && train.dest === "WKS" && train.delay === false, JSON.stringify(train))
 }
-// plat: documented as Numbers, sent as strings; anything else is unknown.
+// plat: documented as Numbers, sent as strings (plus "1/3" at AEL Airport).
 {
   expect("plat number is kept", parse([row({ plat: 2 })])?.board?.trains?.[0]?.plat === "2")
   expect("plat string is kept", parse([row({ plat: "4" })])?.board?.trains?.[0]?.plat === "4")
+  expect("plat dual-side 1/3 is kept", parse([row({ plat: "1/3" })])?.board?.trains?.[0]?.plat === "1/3")
   expect("plat non-integer is unknown", parse([row({ plat: 2.5 })])?.board?.trains?.[0]?.plat === "")
   expect("plat garbage is unknown", parse([row({ plat: "P2" })])?.board?.trains?.[0]?.plat === "")
 }
-// valid: Dummy field, so only an explicit negative withholds a row.
+// valid: Dummy field; AEL sends valid="N" on real trains, so valid dest+ttnt/time are kept.
 {
   for (const value of ["N", "n", "no", "false", "0", false, 0]) {
-    expect(`valid ${JSON.stringify(value)} withheld`, parse([row({ valid: value })])?.observations?.length === 0)
+    expect(`valid ${JSON.stringify(value)} kept with metadata`, (() => {
+      const parsed = parse([row({ valid: value })])
+      return parsed?.observations?.length === 1 && parsed.observations[0].valid === false
+    })())
   }
   for (const value of ["Y", "y", true, undefined]) {
     expect(`valid ${JSON.stringify(value)} kept`, parse([row({ valid: value })])?.observations?.length === 1)
@@ -186,7 +190,13 @@ const expect = (name, ok, detail = "") => { protocol.push([name, ok, detail]) }
   expect("isdelay absent is unknown", parse([row()], { isdelay: undefined })?.board?.trains?.[0]?.delay === null)
   expect("station-level isdelay Y wins", parse([row()], { isdelay: "N", data: { "TML-DIH": { curr_time: CLOCK, sys_time: CLOCK, isdelay: "Y", UP: [], DOWN: [row()] } } })?.board?.trains?.[0]?.delay === true)
 }
+// Silent curr_time="-" blackout returns null even when envelope curr_time is valid.
+{
+  const blackout = payload([], { data: { "TML-DIH": { curr_time: "-", sys_time: "-", UP: [], DOWN: [] } } })
+  expect("curr_time '-' blackout returns null", readSchedule(blackout, "TML", "DIH") === null)
+}
 // status 0 is an alert even when rows are attached: no board, a notice.
+// Non-alert empty/Redis messages return null notice.
 {
   const alert = payload([row()], { status: 0, message: "特別服務安排", url: "https://www.mtr.com.hk/alert" })
   expect("status 0 withholds the board", readSchedule(alert, "TML", "DIH") === null)
@@ -196,6 +206,37 @@ const expect = (name, ok, detail = "") => { protocol.push([name, ok, detail]) }
   expect("status 1 is not a notice", readNotice(payload([row()])) === null)
   expect("notice url must be http(s)", readNotice(payload([], { status: 0, url: "javascript:alert(1)" }))?.url === "")
   expect("absent status is not an alert", readNotice({ data: {} }) === null)
+  expect("empty RAC status 0 is ignored", readNotice({ status: 0, message: "The contents are empty!" }) === null)
+  expect("Redis Operate Error status 0 is ignored", readNotice({ status: 0, message: "Redis Operate Error." }) === null)
+}
+// Optional station (e.g. EAL RAC) backs off silently on empty status=0.
+{
+  let clock = 0
+  let racCalls = 0
+  const ealNet = {
+    queries: () => [{ line: "EAL", station: "RAC" }, { line: "EAL", station: "SHT" }],
+    isOptional: (s) => s === "RAC",
+    routes_: () => [],
+    point: () => null,
+  }
+  const feed = createFeed(ealNet, {
+    ...base,
+    now: () => clock,
+    optionalBackoffMs: 300_000,
+    fetchImpl: async (url) => {
+      if (url.includes("sta=RAC")) {
+        racCalls += 1
+        return { status: 200, json: async () => ({ status: 0, message: "The contents are empty!" }) }
+      }
+      return { status: 200, json: async () => ({ status: 1 }) }
+    },
+    readSchedule: (p, l, s) => (p.status === 1 ? { observations: [{}], board: { line: l, station: s, trains: [], observedAt: clock } } : null),
+    readNotice,
+  })
+  await feed.refresh(0)
+  clock = 30_000
+  await feed.refresh(30_000)
+  expect("optional RAC backs off silently without error", racCalls === 1 && feed.problem === null && feed.notice === null, `calls=${racCalls} problem=${feed.problem} notice=${feed.notice}`)
 }
 // The alert text can sit on the station block instead of the envelope.
 {

@@ -1116,6 +1116,56 @@ check(contrastRatio("#ffffff", STATION_COLORS.MEF.bg) > 3 && contrastRatio("#fff
   check(rampHwMin >= 2.5 && rampHwMin <= 3.5, `06:45 morning ramp-up headway responds promptly (~2.5-3.5m, got ${rampHwMin.toFixed(2)}m)`)
 }
 
+// ---------------------------------------------------------------------------
+// Multi-line generalized DAG engine tests (Stage 2A)
+{
+  const idx = read("data/lines/index.json")
+  check(idx.lines.length === 10, `expected 10 lines in data/lines/index.json, got ${idx.lines.length}`)
+  const models = {}
+  for (const entry of idx.lines) {
+    const cfg = read(entry.file)
+    const netL = createNetwork(cfg)
+    const modL = createModel(cfg, null)
+    const trkL = createTracker(modL)
+    check(netL.stationCount === entry.stationCount, `${entry.code} network stationCount`)
+    check(modL.dag("UP").nodes.length >= 2 && modL.dag("DOWN").nodes.length >= 2, `${entry.code} DAG nodes`)
+    check(typeof trkL.update === "function" && typeof trkL.frame === "function", `${entry.code} tracker ready`)
+    models[entry.code] = { cfg, net: netL, model: modL }
+  }
+
+  // TKL fork isolation & trunk sharing.
+  const tkl = models.TKL.model
+  check(tkl.sameTrack({ from: "TKO", to: "HAH" }, { from: "TKO", to: "LHP" }) === false, "TKL POA vs LHP branches are disjoint")
+  check(tkl.sameTrack({ from: "NOP", to: "QUB" }, { from: "TKO", to: "LHP" }) === true, "TKL trunk shares track with branch")
+  check(tkl.dag("UP").canReach("TKO", "LHP") && tkl.dag("UP").canReach("TKO", "POA"), "TKL UP reaches both LHP and POA from TKO")
+  check(tkl.terminusPlatforms("POA") === 1 && tkl.terminusPlatforms("LHP") === 2, "TKL POA is single-platform, LHP is dual")
+
+  // EAL RAC vs FOT parallel isolation & viaRacecourse routing.
+  const eal = models.EAL.model
+  check(eal.sameTrack({ from: "SHT", to: "RAC" }, { from: "SHT", to: "FOT" }) === false, "EAL RAC vs FOT are disjoint parallel tracks")
+  check(eal.pathFor("UP", "LOW", true).includes("RAC") && !eal.pathFor("UP", "LOW", true).includes("FOT"), "EAL viaRacecourse path uses RAC and skips FOT")
+  check(eal.pathFor("UP", "LOW", false).includes("FOT") && !eal.pathFor("UP", "LOW", false).includes("RAC"), "EAL normal path uses FOT and skips RAC")
+
+  // AEL express speed cap & horizon.
+  const ael = models.AEL.model
+  check(ael.physics.speedCapKmh === 142 && ael.physics.mintHorizonMin === 18, "AEL express physics constants")
+
+  // DRL 2-station closed-loop coasting after origin announces ttnt=0 then jumps to ttnt=9.
+  const drl = models.DRL.model
+  const drlTr = createTracker(drl)
+  const baseT = Date.parse("2026-12-21T12:00:00+08:00")
+  const mkDrlBoard = (sta, dest, ttnt, t) => ({
+    line: "DRL", station: sta, message: "", observedAt: t,
+    trains: [{ dest, dir: sta === "DIS" ? "UP" : "DOWN", plat: sta === "DIS" ? "1" : "3", seq: "1", ttnt, delay: false, timeType: "A", source: "-", dueAt: t + ttnt * 60_000 }],
+  })
+  drlTr.update({ fallback: [], headwayOf: () => 600, boards: [mkDrlBoard("DIS", "SUN", 1, baseT), mkDrlBoard("SUN", "DIS", 5, baseT)] }, baseT)
+  drlTr.update({ fallback: [], headwayOf: () => 600, boards: [mkDrlBoard("DIS", "SUN", 0, baseT + 30_000), mkDrlBoard("SUN", "DIS", 4, baseT + 30_000)] }, baseT + 30_000)
+  drlTr.update({ fallback: [], headwayOf: () => 600, boards: [mkDrlBoard("DIS", "SUN", 9, baseT + 60_000), mkDrlBoard("SUN", "DIS", 4, baseT + 60_000)] }, baseT + 60_000)
+  const drlShown = drlTr.frame(baseT + 90_000)
+  const coasting = drlShown.find((r) => r.dir === "UP" && r.pos.phase === "run" && r.pos.from === "DIS" && r.pos.to === "SUN")
+  check(Boolean(coasting), "DRL 2-station train coasts DIS->SUN after origin jumps from ttnt=0 to 9")
+}
+
 if (failed) process.exit(1)
-console.log("✓ model ok: geometry, monotonic motion, calibration, headway, frame-rate independence, tracker identity, phone two-frame & 06:45 regressions")
+console.log("✓ model ok: geometry, monotonic motion, calibration, headway, frame-rate independence, tracker identity, phone two-frame, 06:45 & multi-line DAG regressions")
 console.log("✓ schedule ok: 27-station readout, three-tier turn-around, short trips, contrast-checked capsules and type")

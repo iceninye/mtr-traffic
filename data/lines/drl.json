@@ -1,0 +1,96 @@
+{
+ "line": "DRL",
+ "meta": {
+  "en": "Disneyland Resort Line",
+  "tc": "迪士尼綫",
+  "color": "#F173AC"
+ },
+ "source": {
+  "stations": "OpenStreetMap / data.gov.hk public MTR Next Train feed",
+  "license": "ODbL / Public Open Data"
+ },
+ "physics": {
+  "speedCapKmh": 95,
+  "auditSpeedCapKmh": 105,
+  "dwellSec": 30,
+  "mintHorizonMin": 12,
+  "blindMaxMs": 360000,
+  "showWaitTerminusSec": 360
+ },
+ "directions": {
+  "UP": {
+   "dirSign": 1,
+   "origins": [
+    "DIS"
+   ],
+   "primaryDest": "SUN",
+   "labelTc": "往欣澳",
+   "labelEn": "to Sunny Bay"
+  },
+  "DOWN": {
+   "dirSign": -1,
+   "origins": [
+    "SUN"
+   ],
+   "primaryDest": "DIS",
+   "labelTc": "往迪士尼",
+   "labelEn": "to Disneyland Resort"
+  }
+ },
+ "termini": {
+  "DIS": {
+   "platforms": 1,
+   "inDir": "DOWN",
+   "outDir": "UP"
+  },
+  "SUN": {
+   "platforms": 1,
+   "inDir": "UP",
+   "outDir": "DOWN"
+  }
+ },
+ "optionalStations": [],
+ "stations": {
+  "DIS": {
+   "en": "Disneyland Resort",
+   "tc": "迪士尼",
+   "lng": 114.04485,
+   "lat": 22.31549
+  },
+  "SUN": {
+   "en": "Sunny Bay",
+   "tc": "欣澳",
+   "lng": 114.02904,
+   "lat": 22.33211
+  }
+ },
+ "routes": [
+  {
+   "id": "DRL-UT",
+   "line": "DRL",
+   "dir": "UP",
+   "stations": [
+    "DIS",
+    "SUN"
+   ]
+  },
+  {
+   "id": "DRL-DT",
+   "line": "DRL",
+   "dir": "DOWN",
+   "stations": [
+    "SUN",
+    "DIS"
+   ]
+  }
+ ],
+ "edges": [
+  {
+   "from": "DIS",
+   "to": "SUN",
+   "km": 3.3,
+   "priorSec": 210,
+   "priorSecRev": 210
+  }
+ ]
+}

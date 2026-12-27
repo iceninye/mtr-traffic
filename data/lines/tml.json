@@ -1,0 +1,420 @@
+{
+ "line": "TML",
+ "meta": {
+  "en": "Tuen Ma Line",
+  "tc": "屯馬綫",
+  "color": "#9A3B26"
+ },
+ "source": {
+  "repo": "https://github.com/keithligh/hk-traffic-intelligence",
+  "file": "data/mtr-network.json",
+  "license": "MIT (c) 2026 Keith Li; OpenStreetMap relation 6102298 (ODbL)"
+ },
+ "physics": {
+  "speedCapKmh": 124,
+  "auditSpeedCapKmh": 130,
+  "dwellSec": 30,
+  "mintHorizonMin": 12,
+  "blindMaxMs": 360000,
+  "showWaitTerminusSec": 360
+ },
+ "directions": {
+  "DOWN": {
+   "dirSign": 1,
+   "origins": [
+    "TUM"
+   ],
+   "primaryDest": "WKS",
+   "labelTc": "往烏溪沙",
+   "labelEn": "to Wu Kai Sha"
+  },
+  "UP": {
+   "dirSign": -1,
+   "origins": [
+    "WKS"
+   ],
+   "primaryDest": "TUM",
+   "labelTc": "往屯門",
+   "labelEn": "to Tuen Mun"
+  }
+ },
+ "termini": {
+  "TUM": {
+   "platforms": 2,
+   "inDir": "UP",
+   "outDir": "DOWN"
+  },
+  "WKS": {
+   "platforms": 2,
+   "inDir": "DOWN",
+   "outDir": "UP"
+  }
+ },
+ "optionalStations": [],
+ "stations": {
+  "TUM": {
+   "en": "Tuen Mun",
+   "tc": "屯門",
+   "lng": 113.973197,
+   "lat": 22.394883
+  },
+  "SIH": {
+   "en": "Siu Hong",
+   "tc": "兆康",
+   "lng": 113.978771,
+   "lat": 22.412198
+  },
+  "TIS": {
+   "en": "Tin Shui Wai",
+   "tc": "天水圍",
+   "lng": 114.004861,
+   "lat": 22.44824
+  },
+  "LOP": {
+   "en": "Long Ping",
+   "tc": "朗屏",
+   "lng": 114.025554,
+   "lat": 22.447744
+  },
+  "YUL": {
+   "en": "Yuen Long",
+   "tc": "元朗",
+   "lng": 114.035459,
+   "lat": 22.446219
+  },
+  "KSR": {
+   "en": "Kam Sheung Road",
+   "tc": "錦上路",
+   "lng": 114.063426,
+   "lat": 22.434633
+  },
+  "TWW": {
+   "en": "Tsuen Wan West",
+   "tc": "荃灣西",
+   "lng": 114.11017,
+   "lat": 22.368257
+  },
+  "MEF": {
+   "en": "Mei Foo",
+   "tc": "美孚",
+   "lng": 114.137481,
+   "lat": 22.338159
+  },
+  "NAC": {
+   "en": "Nam Cheong",
+   "tc": "南昌",
+   "lng": 114.153593,
+   "lat": 22.326488
+  },
+  "AUS": {
+   "en": "Austin",
+   "tc": "柯士甸",
+   "lng": 114.166345,
+   "lat": 22.305014
+  },
+  "ETS": {
+   "en": "East Tsim Sha Tsui",
+   "tc": "尖東",
+   "lng": 114.173652,
+   "lat": 22.29626
+  },
+  "HUH": {
+   "en": "Hung Hom",
+   "tc": "紅磡",
+   "lng": 114.182355,
+   "lat": 22.30189
+  },
+  "HOM": {
+   "en": "Ho Man Tin",
+   "tc": "何文田",
+   "lng": 114.182821,
+   "lat": 22.309808
+  },
+  "TKW": {
+   "en": "To Kwa Wan",
+   "tc": "土瓜灣",
+   "lng": 114.187613,
+   "lat": 22.316855
+  },
+  "SUW": {
+   "en": "Sung Wong Toi",
+   "tc": "宋皇臺",
+   "lng": 114.190598,
+   "lat": 22.327003
+  },
+  "KAT": {
+   "en": "Kai Tak",
+   "tc": "啟德",
+   "lng": 114.199803,
+   "lat": 22.330752
+  },
+  "DIH": {
+   "en": "Diamond Hill",
+   "tc": "鑽石山",
+   "lng": 114.201572,
+   "lat": 22.339751
+  },
+  "HIK": {
+   "en": "Hin Keng",
+   "tc": "顯徑",
+   "lng": 114.170811,
+   "lat": 22.363817
+  },
+  "TAW": {
+   "en": "Tai Wai",
+   "tc": "大圍",
+   "lng": 114.178633,
+   "lat": 22.373093
+  },
+  "CKT": {
+   "en": "Che Kung Temple",
+   "tc": "車公廟",
+   "lng": 114.186399,
+   "lat": 22.374773
+  },
+  "STW": {
+   "en": "Sha Tin Wai",
+   "tc": "沙田圍",
+   "lng": 114.194813,
+   "lat": 22.376931
+  },
+  "CIO": {
+   "en": "City One",
+   "tc": "第一城",
+   "lng": 114.203721,
+   "lat": 22.383082
+  },
+  "SHM": {
+   "en": "Shek Mun",
+   "tc": "石門",
+   "lng": 114.208318,
+   "lat": 22.387735
+  },
+  "TSH": {
+   "en": "Tai Shui Hang",
+   "tc": "大水坑",
+   "lng": 114.222604,
+   "lat": 22.408082
+  },
+  "HEO": {
+   "en": "Heng On",
+   "tc": "恆安",
+   "lng": 114.225765,
+   "lat": 22.417609
+  },
+  "MOS": {
+   "en": "Ma On Shan",
+   "tc": "馬鞍山",
+   "lng": 114.231539,
+   "lat": 22.424901
+  },
+  "WKS": {
+   "en": "Wu Kai Sha",
+   "tc": "烏溪沙",
+   "lng": 114.244001,
+   "lat": 22.429236
+  }
+ },
+ "routes": [
+  {
+   "id": "TML-DT",
+   "line": "TML",
+   "dir": "DOWN",
+   "stations": [
+    "TUM",
+    "SIH",
+    "TIS",
+    "LOP",
+    "YUL",
+    "KSR",
+    "TWW",
+    "MEF",
+    "NAC",
+    "AUS",
+    "ETS",
+    "HUH",
+    "HOM",
+    "TKW",
+    "SUW",
+    "KAT",
+    "DIH",
+    "HIK",
+    "TAW",
+    "CKT",
+    "STW",
+    "CIO",
+    "SHM",
+    "TSH",
+    "HEO",
+    "MOS",
+    "WKS"
+   ]
+  },
+  {
+   "id": "TML-UT",
+   "line": "TML",
+   "dir": "UP",
+   "stations": [
+    "WKS",
+    "MOS",
+    "HEO",
+    "TSH",
+    "SHM",
+    "CIO",
+    "STW",
+    "CKT",
+    "TAW",
+    "HIK",
+    "DIH",
+    "KAT",
+    "SUW",
+    "TKW",
+    "HOM",
+    "HUH",
+    "ETS",
+    "AUS",
+    "NAC",
+    "MEF",
+    "TWW",
+    "KSR",
+    "YUL",
+    "LOP",
+    "TIS",
+    "SIH",
+    "TUM"
+   ]
+  }
+ ],
+ "edges": [
+  {
+   "from": "TUM",
+   "to": "SIH",
+   "km": 1.9672
+  },
+  {
+   "from": "SIH",
+   "to": "TIS",
+   "km": 4.9665
+  },
+  {
+   "from": "TIS",
+   "to": "LOP",
+   "km": 2.3206
+  },
+  {
+   "from": "LOP",
+   "to": "YUL",
+   "km": 1.0495
+  },
+  {
+   "from": "YUL",
+   "to": "KSR",
+   "km": 3.5216
+  },
+  {
+   "from": "KSR",
+   "to": "TWW",
+   "km": 8.9226
+  },
+  {
+   "from": "TWW",
+   "to": "MEF",
+   "km": 4.4609
+  },
+  {
+   "from": "MEF",
+   "to": "NAC",
+   "km": 2.2988
+  },
+  {
+   "from": "NAC",
+   "to": "AUS",
+   "km": 2.7667
+  },
+  {
+   "from": "AUS",
+   "to": "ETS",
+   "km": 1.6461
+  },
+  {
+   "from": "ETS",
+   "to": "HUH",
+   "km": 1.1354
+  },
+  {
+   "from": "HUH",
+   "to": "HOM",
+   "km": 0.9099
+  },
+  {
+   "from": "HOM",
+   "to": "TKW",
+   "km": 1.0019
+  },
+  {
+   "from": "TKW",
+   "to": "SUW",
+   "km": 1.1622
+  },
+  {
+   "from": "SUW",
+   "to": "KAT",
+   "km": 1.0728
+  },
+  {
+   "from": "KAT",
+   "to": "DIH",
+   "km": 1.2248
+  },
+  {
+   "from": "DIH",
+   "to": "HIK",
+   "km": 4.4346
+  },
+  {
+   "from": "HIK",
+   "to": "TAW",
+   "km": 1.3352
+  },
+  {
+   "from": "TAW",
+   "to": "CKT",
+   "km": 0.8276
+  },
+  {
+   "from": "CKT",
+   "to": "STW",
+   "km": 0.9334
+  },
+  {
+   "from": "STW",
+   "to": "CIO",
+   "km": 1.1524
+  },
+  {
+   "from": "CIO",
+   "to": "SHM",
+   "km": 0.7012
+  },
+  {
+   "from": "SHM",
+   "to": "TSH",
+   "km": 2.8797
+  },
+  {
+   "from": "TSH",
+   "to": "HEO",
+   "km": 1.1197
+  },
+  {
+   "from": "HEO",
+   "to": "MOS",
+   "km": 1.066
+  },
+  {
+   "from": "MOS",
+   "to": "WKS",
+   "km": 1.3842
+  }
+ ]
+}

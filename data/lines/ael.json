@@ -1,0 +1,141 @@
+{
+ "line": "AEL",
+ "meta": {
+  "en": "Airport Express",
+  "tc": "機場快綫",
+  "color": "#00888A"
+ },
+ "source": {
+  "stations": "OpenStreetMap / data.gov.hk public MTR Next Train feed",
+  "license": "ODbL / Public Open Data"
+ },
+ "physics": {
+  "speedCapKmh": 142,
+  "auditSpeedCapKmh": 152,
+  "dwellSec": 30,
+  "mintHorizonMin": 18,
+  "blindMaxMs": 420000,
+  "showWaitTerminusSec": 360
+ },
+ "directions": {
+  "UP": {
+   "dirSign": 1,
+   "origins": [
+    "HOK"
+   ],
+   "primaryDest": "AWE",
+   "labelTc": "往博覽館",
+   "labelEn": "to AsiaWorld-Expo"
+  },
+  "DOWN": {
+   "dirSign": -1,
+   "origins": [
+    "AWE"
+   ],
+   "primaryDest": "HOK",
+   "labelTc": "往香港",
+   "labelEn": "to Hong Kong"
+  }
+ },
+ "termini": {
+  "HOK": {
+   "platforms": 2,
+   "inDir": "DOWN",
+   "outDir": "UP"
+  },
+  "AWE": {
+   "platforms": 2,
+   "inDir": "UP",
+   "outDir": "DOWN"
+  }
+ },
+ "optionalStations": [],
+ "stations": {
+  "HOK": {
+   "en": "Hong Kong",
+   "tc": "香港",
+   "lng": 114.15822,
+   "lat": 22.28467
+  },
+  "KOW": {
+   "en": "Kowloon",
+   "tc": "九龍",
+   "lng": 114.16144,
+   "lat": 22.30426
+  },
+  "TSY": {
+   "en": "Tsing Yi",
+   "tc": "青衣",
+   "lng": 114.10728,
+   "lat": 22.3584
+  },
+  "AIR": {
+   "en": "Airport",
+   "tc": "機場",
+   "lng": 113.93648,
+   "lat": 22.31592
+  },
+  "AWE": {
+   "en": "AsiaWorld-Expo",
+   "tc": "博覽館",
+   "lng": 113.94123,
+   "lat": 22.32175
+  }
+ },
+ "routes": [
+  {
+   "id": "AEL-UT",
+   "line": "AEL",
+   "dir": "UP",
+   "stations": [
+    "HOK",
+    "KOW",
+    "TSY",
+    "AIR",
+    "AWE"
+   ]
+  },
+  {
+   "id": "AEL-DT",
+   "line": "AEL",
+   "dir": "DOWN",
+   "stations": [
+    "AWE",
+    "AIR",
+    "TSY",
+    "KOW",
+    "HOK"
+   ]
+  }
+ ],
+ "edges": [
+  {
+   "from": "HOK",
+   "to": "KOW",
+   "km": 2.6,
+   "priorSec": 90,
+   "priorSecRev": 90
+  },
+  {
+   "from": "KOW",
+   "to": "TSY",
+   "km": 9.9,
+   "priorSec": 450,
+   "priorSecRev": 330
+  },
+  {
+   "from": "TSY",
+   "to": "AIR",
+   "km": 21.6,
+   "priorSec": 750,
+   "priorSecRev": 870
+  },
+  {
+   "from": "AIR",
+   "to": "AWE",
+   "km": 1.1,
+   "priorSec": 90,
+   "priorSecRev": 90
+  }
+ ]
+}
