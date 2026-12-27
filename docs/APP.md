@@ -7,7 +7,7 @@
 ```
 mtr-traffic/
 ├── index.html                 # 單頁入口（防閃白主題預載、頁首 10 綫切換列、工具列、警訊列、SVG 動態圖、頁尾）
-├── sw.js                      # Service Worker（mtr-traffic-shell-v17，網絡優先＋3 秒快取後備，預快取全 10 綫設定與車站色／詳情資料；tools/fixtures 永不入快取）
+├── sw.js                      # Service Worker（mtr-traffic-shell-v18，網絡優先＋3 秒快取後備，預快取全 10 綫設定與車站色／詳情資料；tools/fixtures 永不入快取）
 ├── site.webmanifest           # PWA 設定
 ├── wrangler.jsonc             # Cloudflare Workers Static Assets 設定
 ├── assets/
