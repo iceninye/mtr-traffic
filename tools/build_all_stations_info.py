@@ -26,6 +26,7 @@ empty/null rather than guessed.
 from __future__ import annotations
 
 import argparse
+from collections import Counter
 import csv
 import datetime as dt
 import gzip
@@ -63,8 +64,9 @@ LINES_INDEX = os.path.join(DATA_DIR, "lines", "index.json")
 OUT_COLORS = os.path.join(DATA_DIR, "station-colors.json")
 OUT_INFO = os.path.join(DATA_DIR, "stations-info.json")
 DEFAULT_RECORDINGS = "/tmp/mtr-all-recordings"
+PLATFORM_MIN_SHARE = 0.001  # 0.1% minimum share per (line, station, direction)
 
-USER_AGENT = "mtr-traffic-build/0.9.1 (+https://github.com/iceninye/mtr-traffic)"
+USER_AGENT = "mtr-traffic-build/0.9.2 (+https://github.com/iceninye/mtr-traffic)"
 
 WIKI_URL = (
     "https://zh.wikipedia.org/w/api.php?action=query"
@@ -318,6 +320,8 @@ def audit_recordings(root: str) -> dict[str, dict[str, dict[str, list[str]]]]:
     out: dict[str, dict[str, dict[str, list[str]]]] = {}
     if not os.path.isdir(root):
         return out
+    rounds_total = 0
+    boundary_rows: list[tuple[str, str, str, str, int, int, float, bool]] = []
     for sub in sorted(os.listdir(root)):
         ldir = os.path.join(root, sub)
         if not os.path.isdir(ldir):
@@ -326,35 +330,57 @@ def audit_recordings(root: str) -> dict[str, dict[str, dict[str, list[str]]]]:
         files = sorted(f for f in os.listdir(ldir) if f.endswith(".jsonl.gz"))
         if not files:
             continue
-        # Scan all EAL files (for seasonal RAC) and up to 4 files per other line
-        pick = files if line == "EAL" else files[:4]
-        seen: dict[str, dict[str, set[str]]] = {}
-        for fn in pick:
+        counts: dict[str, dict[str, Counter[str]]] = {}
+        for fn in files:
             fpath = os.path.join(ldir, fn)
             with gzip.open(fpath, "rt", encoding="utf-8") as handle:
-                for idx, line_txt in enumerate(handle):
-                    if line != "EAL" and idx % 4 != 0:
-                        continue
+                for line_txt in handle:
                     try:
                         rec = json.loads(line_txt)
                     except json.JSONDecodeError:
                         continue
+                    rounds_total += 1
                     for sta, b in (rec.get("boards") or {}).items():
                         if not isinstance(b, dict):
                             continue
-                        st_entry = seen.setdefault(sta, {"UP": set(), "DOWN": set()})
+                        st_entry = counts.setdefault(sta, {"UP": Counter(), "DOWN": Counter()})
                         for d in ("UP", "DOWN"):
                             for tr in b.get(d) or []:
                                 plat = clean(str(tr.get("plat") or ""))
                                 if plat and re.match(r"^\d+(?:/\d+)?$", plat):
-                                    st_entry[d].add(plat)
-        out[line] = {
-            sta: {
-                "UP": sorted(vals["UP"]),
-                "DOWN": sorted(vals["DOWN"]),
-            }
-            for sta, vals in sorted(seen.items())
-        }
+                                    st_entry[d][plat] += 1
+        line_out: dict[str, dict[str, list[str]]] = {}
+        for sta, vals in sorted(counts.items()):
+            dir_out: dict[str, list[str]] = {"UP": [], "DOWN": []}
+            for d in ("UP", "DOWN"):
+                ctr = vals[d]
+                total = sum(ctr.values())
+                if total <= 0:
+                    continue
+                kept: list[str] = []
+                for plat, cnt in sorted(ctr.items()):
+                    share = cnt / total
+                    keep = share >= PLATFORM_MIN_SHARE
+                    if keep:
+                        kept.append(plat)
+                    if share <= 0.02:
+                        boundary_rows.append((line, sta, d, plat, cnt, total, share, keep))
+                dir_out[d] = sorted(kept)
+            line_out[sta] = dir_out
+        out[line] = line_out
+
+    print(
+        f"Full-scanned {rounds_total:,} rounds across {len(out)} lines "
+        f"(min directional share >= {PLATFORM_MIN_SHARE * 100:.2f}%)"
+    )
+    print("Boundary / filtered platforms (share <= 2.00%):")
+    for line, sta, d, plat, cnt, total, share, keep in sorted(
+        boundary_rows, key=lambda r: (r[6], r[0], r[1], r[2], r[3])
+    ):
+        pct = share * 100.0
+        band = "0.01%-2%" if pct >= 0.01 else "<0.01%"
+        status = "KEPT" if keep else "DROPPED (<0.1%)"
+        print(f"  {line} {sta} {d:4s} plat={plat:<3s} {cnt:>5d}/{total:<5d} ({pct:6.4f}%) [{band:8s}] {status}")
     return out
 
 
@@ -667,7 +693,7 @@ def main() -> None:
             "faresSnapshot": fares_date,
             "aelFaresSnapshot": ael_fares_date,
             "osmSnapshot": osm_date,
-            "platformsSource": "empirical public getSchedule.php 10-day audit (2026-12-17..2026-12-26)" if rec_plats else "",
+            "platformsSource": "empirical public getSchedule.php 10-day full audit (2026-12-17..2026-12-26, share >= 0.1%)" if rec_plats else "",
             "attribution": {
                 "dataGovHk": {
                     "notice": "data.gov.hk / MTR Open Data",
