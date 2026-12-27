@@ -193,9 +193,42 @@ const bytes = readFileSync(join(root, "data/tml-stations-info.json")).length
 check(bytes <= 250_000, `data/tml-stations-info.json is ${bytes} bytes, over the 250 KB ceiling`)
 
 check(
-  readdirSync(join(root, "data")).sort().join() === "config.json,tml-network.json,tml-stations-info.json,tml-track.json",
+  readdirSync(join(root, "data")).sort().join() === "config.json,lines,tml-network.json,tml-stations-info.json,tml-track.json",
   "data/ holds unexpected files",
 )
 
+// Multi-line configs: data/lines/index.json and all 10 line JSON files.
+const lineIndex = read("data/lines/index.json")
+const expectedLines = ["AEL", "DRL", "EAL", "ISL", "KTL", "SIL", "TCL", "TKL", "TML", "TWL"]
+check(lineIndex.version === 1 && lineIndex.defaultLine === "TML", "data/lines/index.json needs version 1 and defaultLine TML")
+check(Array.isArray(lineIndex.lines) && lineIndex.lines.map((l) => l.code).sort().join() === expectedLines.join(), "data/lines/index.json must list all 10 MTR heavy rail lines")
+const lineDirFiles = readdirSync(join(root, "data/lines")).sort()
+check(lineDirFiles.join() === ["index.json", ...expectedLines.map((c) => `${c.toLowerCase()}.json`)].sort().join(), "data/lines/ holds unexpected files")
+for (const entry of lineIndex.lines ?? []) {
+  const cfg = read(entry.file)
+  check(cfg.line === entry.code, `${entry.file} line code mismatch`)
+  check(cfg.meta?.tc && cfg.meta?.en && /^#[0-9A-Fa-f]{6}$/.test(cfg.meta?.color ?? ""), `${entry.file} missing meta or color`)
+  check(cfg.physics?.speedCapKmh > 60 && cfg.physics?.auditSpeedCapKmh >= cfg.physics?.speedCapKmh, `${entry.file} invalid physics speed caps`)
+  const staCodes = Object.keys(cfg.stations ?? {})
+  check(staCodes.length === entry.stationCount, `${entry.file} stationCount mismatch`)
+  for (const s of staCodes) {
+    const rec = cfg.stations[s]
+    check(rec.tc && rec.en && Number.isFinite(rec.lat) && Number.isFinite(rec.lng), `${entry.file} station ${s} invalid`)
+    check(rec.lat > 22.1 && rec.lat < 22.6 && rec.lng > 113.8 && rec.lng < 114.5, `${entry.file} station ${s} outside Hong Kong`)
+  }
+  check(Array.isArray(cfg.routes) && cfg.routes.length >= 2, `${entry.file} needs >= 2 routes`)
+  for (const r of cfg.routes ?? []) {
+    check(r.id && r.line === entry.code && (r.dir === "UP" || r.dir === "DOWN"), `${entry.file} route ${r.id} invalid header`)
+    check(Array.isArray(r.stations) && r.stations.length >= 2 && r.stations.every((s) => cfg.stations[s]), `${entry.file} route ${r.id} unknown station`)
+  }
+  for (const e of cfg.edges ?? []) {
+    check(cfg.stations[e.from] && cfg.stations[e.to] && Number.isFinite(e.km) && e.km > 0, `${entry.file} invalid edge ${e.from}>${e.to}`)
+    if (e.priorSec != null) check(Number.isFinite(e.priorSec) && e.priorSec >= 40, `${entry.file} invalid priorSec on ${e.from}>${e.to}`)
+  }
+  for (const [tCode, tCfg] of Object.entries(cfg.termini ?? {})) {
+    check(cfg.stations[tCode] && (tCfg.platforms === 1 || tCfg.platforms === 2), `${entry.file} invalid terminus ${tCode}`)
+  }
+}
+
 if (failed) process.exit(1)
-console.log(`✓ data ok: ${codes.length} stations, ${total.toFixed(2)} km, station info ${infoCodes.length} stations / ${infoCodes.reduce((n, code) => n + info.stations[code].facilities.length, 0)} facilities / ${allExits.length} exits (${withCoords} with coordinates) / ${allLandmarks.length} landmarks / ${farePairs} fare pairs (${bytes} bytes, snapshot ${info.meta.snapshot})`)
+console.log(`✓ data ok: ${codes.length} stations, ${total.toFixed(2)} km, station info ${infoCodes.length} stations / ${infoCodes.reduce((n, code) => n + info.stations[code].facilities.length, 0)} facilities / ${allExits.length} exits (${withCoords} with coordinates) / ${allLandmarks.length} landmarks / ${farePairs} fare pairs (${bytes} bytes, snapshot ${info.meta.snapshot}), ${lineIndex.lines.length} line configs ok`)

@@ -1,0 +1,306 @@
+{
+ "line": "TWL",
+ "meta": {
+  "en": "Tsuen Wan Line",
+  "tc": "荃灣綫",
+  "color": "#E2231A"
+ },
+ "source": {
+  "stations": "OpenStreetMap / data.gov.hk public MTR Next Train feed",
+  "license": "ODbL / Public Open Data"
+ },
+ "physics": {
+  "speedCapKmh": 95,
+  "auditSpeedCapKmh": 105,
+  "dwellSec": 30,
+  "mintHorizonMin": 12,
+  "blindMaxMs": 360000,
+  "showWaitTerminusSec": 360
+ },
+ "directions": {
+  "UP": {
+   "dirSign": 1,
+   "origins": [
+    "CEN"
+   ],
+   "primaryDest": "TSW",
+   "labelTc": "往荃灣",
+   "labelEn": "to Tsuen Wan"
+  },
+  "DOWN": {
+   "dirSign": -1,
+   "origins": [
+    "TSW"
+   ],
+   "primaryDest": "CEN",
+   "labelTc": "往中環",
+   "labelEn": "to Central"
+  }
+ },
+ "termini": {
+  "CEN": {
+   "platforms": 2,
+   "inDir": "DOWN",
+   "outDir": "UP"
+  },
+  "TSW": {
+   "platforms": 2,
+   "inDir": "UP",
+   "outDir": "DOWN"
+  }
+ },
+ "optionalStations": [],
+ "stations": {
+  "CEN": {
+   "en": "Central",
+   "tc": "中環",
+   "lng": 114.15768,
+   "lat": 22.28215
+  },
+  "ADM": {
+   "en": "Admiralty",
+   "tc": "金鐘",
+   "lng": 114.16435,
+   "lat": 22.27942
+  },
+  "TST": {
+   "en": "Tsim Sha Tsui",
+   "tc": "尖沙咀",
+   "lng": 114.17218,
+   "lat": 22.2977
+  },
+  "JOR": {
+   "en": "Jordan",
+   "tc": "佐敦",
+   "lng": 114.17165,
+   "lat": 22.30481
+  },
+  "YMT": {
+   "en": "Yau Ma Tei",
+   "tc": "油麻地",
+   "lng": 114.17066,
+   "lat": 22.31283
+  },
+  "MOK": {
+   "en": "Mong Kok",
+   "tc": "旺角",
+   "lng": 114.16935,
+   "lat": 22.3193
+  },
+  "PRE": {
+   "en": "Prince Edward",
+   "tc": "太子",
+   "lng": 114.16828,
+   "lat": 22.32441
+  },
+  "SSP": {
+   "en": "Sham Shui Po",
+   "tc": "深水埗",
+   "lng": 114.16212,
+   "lat": 22.33089
+  },
+  "CSW": {
+   "en": "Cheung Sha Wan",
+   "tc": "長沙灣",
+   "lng": 114.15605,
+   "lat": 22.33555
+  },
+  "LCK": {
+   "en": "Lai Chi Kok",
+   "tc": "荔枝角",
+   "lng": 114.14796,
+   "lat": 22.33725
+  },
+  "MEF": {
+   "en": "Mei Foo",
+   "tc": "美孚",
+   "lng": 114.137481,
+   "lat": 22.338159
+  },
+  "LAK": {
+   "en": "Lai King",
+   "tc": "荔景",
+   "lng": 114.12619,
+   "lat": 22.34834
+  },
+  "KWF": {
+   "en": "Kwai Fong",
+   "tc": "葵芳",
+   "lng": 114.12779,
+   "lat": 22.3568
+  },
+  "KWH": {
+   "en": "Kwai Hing",
+   "tc": "葵興",
+   "lng": 114.13122,
+   "lat": 22.36307
+  },
+  "TWH": {
+   "en": "Tai Wo Hau",
+   "tc": "大窩口",
+   "lng": 114.12501,
+   "lat": 22.37076
+  },
+  "TSW": {
+   "en": "Tsuen Wan",
+   "tc": "荃灣",
+   "lng": 114.11808,
+   "lat": 22.37352
+  }
+ },
+ "routes": [
+  {
+   "id": "TWL-UT",
+   "line": "TWL",
+   "dir": "UP",
+   "stations": [
+    "CEN",
+    "ADM",
+    "TST",
+    "JOR",
+    "YMT",
+    "MOK",
+    "PRE",
+    "SSP",
+    "CSW",
+    "LCK",
+    "MEF",
+    "LAK",
+    "KWF",
+    "KWH",
+    "TWH",
+    "TSW"
+   ]
+  },
+  {
+   "id": "TWL-DT",
+   "line": "TWL",
+   "dir": "DOWN",
+   "stations": [
+    "TSW",
+    "TWH",
+    "KWH",
+    "KWF",
+    "LAK",
+    "MEF",
+    "LCK",
+    "CSW",
+    "SSP",
+    "PRE",
+    "MOK",
+    "YMT",
+    "JOR",
+    "TST",
+    "ADM",
+    "CEN"
+   ]
+  }
+ ],
+ "edges": [
+  {
+   "from": "CEN",
+   "to": "ADM",
+   "km": 0.86,
+   "priorSec": 90,
+   "priorSecRev": 90
+  },
+  {
+   "from": "ADM",
+   "to": "TST",
+   "km": 2.51,
+   "priorSec": 150,
+   "priorSecRev": 153
+  },
+  {
+   "from": "TST",
+   "to": "JOR",
+   "km": 0.91,
+   "priorSec": 90,
+   "priorSecRev": 90
+  },
+  {
+   "from": "JOR",
+   "to": "YMT",
+   "km": 1.03,
+   "priorSec": 90,
+   "priorSecRev": 90
+  },
+  {
+   "from": "YMT",
+   "to": "MOK",
+   "km": 0.84,
+   "priorSec": 90,
+   "priorSecRev": 90
+  },
+  {
+   "from": "MOK",
+   "to": "PRE",
+   "km": 0.67,
+   "priorSec": 90,
+   "priorSecRev": 90
+  },
+  {
+   "from": "PRE",
+   "to": "SSP",
+   "km": 1.1,
+   "priorSec": 90,
+   "priorSecRev": 90
+  },
+  {
+   "from": "SSP",
+   "to": "CSW",
+   "km": 0.93,
+   "priorSec": 90,
+   "priorSecRev": 90
+  },
+  {
+   "from": "CSW",
+   "to": "LCK",
+   "km": 0.98,
+   "priorSec": 90,
+   "priorSecRev": 90
+  },
+  {
+   "from": "LCK",
+   "to": "MEF",
+   "km": 1.24,
+   "priorSec": 90,
+   "priorSecRev": 90
+  },
+  {
+   "from": "MEF",
+   "to": "LAK",
+   "km": 1.87,
+   "priorSec": 150,
+   "priorSecRev": 150
+  },
+  {
+   "from": "LAK",
+   "to": "KWF",
+   "km": 1.1,
+   "priorSec": 90,
+   "priorSecRev": 90
+  },
+  {
+   "from": "KWF",
+   "to": "KWH",
+   "km": 0.9,
+   "priorSec": 90,
+   "priorSecRev": 90
+  },
+  {
+   "from": "KWH",
+   "to": "TWH",
+   "km": 1.23,
+   "priorSec": 90,
+   "priorSecRev": 90
+  },
+  {
+   "from": "TWH",
+   "to": "TSW",
+   "km": 0.89,
+   "priorSec": 90,
+   "priorSecRev": 90
+  }
+ ]
+}

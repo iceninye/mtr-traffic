@@ -1,0 +1,321 @@
+{
+ "line": "KTL",
+ "meta": {
+  "en": "Kwun Tong Line",
+  "tc": "觀塘綫",
+  "color": "#00AB4E"
+ },
+ "source": {
+  "stations": "OpenStreetMap / data.gov.hk public MTR Next Train feed",
+  "license": "ODbL / Public Open Data"
+ },
+ "physics": {
+  "speedCapKmh": 95,
+  "auditSpeedCapKmh": 105,
+  "dwellSec": 30,
+  "mintHorizonMin": 12,
+  "blindMaxMs": 360000,
+  "showWaitTerminusSec": 360
+ },
+ "directions": {
+  "UP": {
+   "dirSign": 1,
+   "origins": [
+    "WHA"
+   ],
+   "primaryDest": "TIK",
+   "labelTc": "往調景嶺",
+   "labelEn": "to Tiu Keng Leng"
+  },
+  "DOWN": {
+   "dirSign": -1,
+   "origins": [
+    "TIK"
+   ],
+   "primaryDest": "WHA",
+   "labelTc": "往黃埔",
+   "labelEn": "to Whampoa"
+  }
+ },
+ "termini": {
+  "WHA": {
+   "platforms": 1,
+   "inDir": "DOWN",
+   "outDir": "UP"
+  },
+  "TIK": {
+   "platforms": 2,
+   "inDir": "UP",
+   "outDir": "DOWN"
+  }
+ },
+ "optionalStations": [],
+ "stations": {
+  "WHA": {
+   "en": "Whampoa",
+   "tc": "黃埔",
+   "lng": 114.18983,
+   "lat": 22.30481
+  },
+  "HOM": {
+   "en": "Ho Man Tin",
+   "tc": "何文田",
+   "lng": 114.182821,
+   "lat": 22.309808
+  },
+  "YMT": {
+   "en": "Yau Ma Tei",
+   "tc": "油麻地",
+   "lng": 114.17066,
+   "lat": 22.31283
+  },
+  "MOK": {
+   "en": "Mong Kok",
+   "tc": "旺角",
+   "lng": 114.16935,
+   "lat": 22.3193
+  },
+  "PRE": {
+   "en": "Prince Edward",
+   "tc": "太子",
+   "lng": 114.16828,
+   "lat": 22.32441
+  },
+  "SKM": {
+   "en": "Shek Kip Mei",
+   "tc": "石硤尾",
+   "lng": 114.16882,
+   "lat": 22.33179
+  },
+  "KOT": {
+   "en": "Kowloon Tong",
+   "tc": "九龍塘",
+   "lng": 114.17578,
+   "lat": 22.33712
+  },
+  "LOF": {
+   "en": "Lok Fu",
+   "tc": "樂富",
+   "lng": 114.18703,
+   "lat": 22.33801
+  },
+  "WTS": {
+   "en": "Wong Tai Sin",
+   "tc": "黃大仙",
+   "lng": 114.19387,
+   "lat": 22.34168
+  },
+  "DIH": {
+   "en": "Diamond Hill",
+   "tc": "鑽石山",
+   "lng": 114.201572,
+   "lat": 22.339751
+  },
+  "CHH": {
+   "en": "Choi Hung",
+   "tc": "彩虹",
+   "lng": 114.20904,
+   "lat": 22.33497
+  },
+  "KOB": {
+   "en": "Kowloon Bay",
+   "tc": "九龍灣",
+   "lng": 114.214,
+   "lat": 22.32346
+  },
+  "NTK": {
+   "en": "Ngau Tau Kok",
+   "tc": "牛頭角",
+   "lng": 114.21898,
+   "lat": 22.3155
+  },
+  "KWT": {
+   "en": "Kwun Tong",
+   "tc": "觀塘",
+   "lng": 114.2265,
+   "lat": 22.31209
+  },
+  "LAT": {
+   "en": "Lam Tin",
+   "tc": "藍田",
+   "lng": 114.23274,
+   "lat": 22.30683
+  },
+  "YAT": {
+   "en": "Yau Tong",
+   "tc": "油塘",
+   "lng": 114.237,
+   "lat": 22.298
+  },
+  "TIK": {
+   "en": "Tiu Keng Leng",
+   "tc": "調景嶺",
+   "lng": 114.25264,
+   "lat": 22.30426
+  }
+ },
+ "routes": [
+  {
+   "id": "KTL-UT",
+   "line": "KTL",
+   "dir": "UP",
+   "stations": [
+    "WHA",
+    "HOM",
+    "YMT",
+    "MOK",
+    "PRE",
+    "SKM",
+    "KOT",
+    "LOF",
+    "WTS",
+    "DIH",
+    "CHH",
+    "KOB",
+    "NTK",
+    "KWT",
+    "LAT",
+    "YAT",
+    "TIK"
+   ]
+  },
+  {
+   "id": "KTL-DT",
+   "line": "KTL",
+   "dir": "DOWN",
+   "stations": [
+    "TIK",
+    "YAT",
+    "LAT",
+    "KWT",
+    "NTK",
+    "KOB",
+    "CHH",
+    "DIH",
+    "WTS",
+    "LOF",
+    "KOT",
+    "SKM",
+    "PRE",
+    "MOK",
+    "YMT",
+    "HOM",
+    "WHA"
+   ]
+  }
+ ],
+ "edges": [
+  {
+   "from": "WHA",
+   "to": "HOM",
+   "km": 1.05,
+   "priorSec": 90,
+   "priorSecRev": 90
+  },
+  {
+   "from": "HOM",
+   "to": "YMT",
+   "km": 1.49,
+   "priorSec": 150,
+   "priorSecRev": 150
+  },
+  {
+   "from": "YMT",
+   "to": "MOK",
+   "km": 0.84,
+   "priorSec": 90,
+   "priorSecRev": 90
+  },
+  {
+   "from": "MOK",
+   "to": "PRE",
+   "km": 0.67,
+   "priorSec": 90,
+   "priorSecRev": 90
+  },
+  {
+   "from": "PRE",
+   "to": "SKM",
+   "km": 0.95,
+   "priorSec": 90,
+   "priorSecRev": 90
+  },
+  {
+   "from": "SKM",
+   "to": "KOT",
+   "km": 1.07,
+   "priorSec": 90,
+   "priorSecRev": 90
+  },
+  {
+   "from": "KOT",
+   "to": "LOF",
+   "km": 1.34,
+   "priorSec": 90,
+   "priorSecRev": 90
+  },
+  {
+   "from": "LOF",
+   "to": "WTS",
+   "km": 0.94,
+   "priorSec": 90,
+   "priorSecRev": 90
+  },
+  {
+   "from": "WTS",
+   "to": "DIH",
+   "km": 0.94,
+   "priorSec": 90,
+   "priorSecRev": 90
+  },
+  {
+   "from": "DIH",
+   "to": "CHH",
+   "km": 1.07,
+   "priorSec": 90,
+   "priorSecRev": 90
+  },
+  {
+   "from": "CHH",
+   "to": "KOB",
+   "km": 1.58,
+   "priorSec": 90,
+   "priorSecRev": 150
+  },
+  {
+   "from": "KOB",
+   "to": "NTK",
+   "km": 1.18,
+   "priorSec": 90,
+   "priorSecRev": 90
+  },
+  {
+   "from": "NTK",
+   "to": "KWT",
+   "km": 0.99,
+   "priorSec": 90,
+   "priorSecRev": 90
+  },
+  {
+   "from": "KWT",
+   "to": "LAT",
+   "km": 1,
+   "priorSec": 90,
+   "priorSecRev": 90
+  },
+  {
+   "from": "LAT",
+   "to": "YAT",
+   "km": 1.24,
+   "priorSec": 90,
+   "priorSecRev": 90
+  },
+  {
+   "from": "YAT",
+   "to": "TIK",
+   "km": 2.02,
+   "priorSec": 120,
+   "priorSecRev": 120
+  }
+ ]
+}

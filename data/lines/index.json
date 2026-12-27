@@ -1,0 +1,96 @@
+{
+ "version": 1,
+ "defaultLine": "TML",
+ "lines": [
+  {
+   "code": "TML",
+   "en": "Tuen Ma Line",
+   "tc": "屯馬綫",
+   "color": "#9A3B26",
+   "file": "data/lines/tml.json",
+   "stationCount": 27,
+   "hasBranches": false
+  },
+  {
+   "code": "AEL",
+   "en": "Airport Express",
+   "tc": "機場快綫",
+   "color": "#00888A",
+   "file": "data/lines/ael.json",
+   "stationCount": 5,
+   "hasBranches": false
+  },
+  {
+   "code": "DRL",
+   "en": "Disneyland Resort Line",
+   "tc": "迪士尼綫",
+   "color": "#F173AC",
+   "file": "data/lines/drl.json",
+   "stationCount": 2,
+   "hasBranches": false
+  },
+  {
+   "code": "EAL",
+   "en": "East Rail Line",
+   "tc": "東鐵綫",
+   "color": "#53B7E8",
+   "file": "data/lines/eal.json",
+   "stationCount": 16,
+   "hasBranches": true
+  },
+  {
+   "code": "ISL",
+   "en": "Island Line",
+   "tc": "港島綫",
+   "color": "#007DC5",
+   "file": "data/lines/isl.json",
+   "stationCount": 17,
+   "hasBranches": false
+  },
+  {
+   "code": "KTL",
+   "en": "Kwun Tong Line",
+   "tc": "觀塘綫",
+   "color": "#00AB4E",
+   "file": "data/lines/ktl.json",
+   "stationCount": 17,
+   "hasBranches": false
+  },
+  {
+   "code": "SIL",
+   "en": "South Island Line",
+   "tc": "南港島綫",
+   "color": "#BAC429",
+   "file": "data/lines/sil.json",
+   "stationCount": 5,
+   "hasBranches": false
+  },
+  {
+   "code": "TCL",
+   "en": "Tung Chung Line",
+   "tc": "東涌綫",
+   "color": "#F7943E",
+   "file": "data/lines/tcl.json",
+   "stationCount": 8,
+   "hasBranches": false
+  },
+  {
+   "code": "TKL",
+   "en": "Tseung Kwan O Line",
+   "tc": "將軍澳綫",
+   "color": "#7D499D",
+   "file": "data/lines/tkl.json",
+   "stationCount": 8,
+   "hasBranches": true
+  },
+  {
+   "code": "TWL",
+   "en": "Tsuen Wan Line",
+   "tc": "荃灣綫",
+   "color": "#E2231A",
+   "file": "data/lines/twl.json",
+   "stationCount": 16,
+   "hasBranches": false
+  }
+ ]
+}

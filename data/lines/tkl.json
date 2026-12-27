@@ -1,0 +1,216 @@
+{
+ "line": "TKL",
+ "meta": {
+  "en": "Tseung Kwan O Line",
+  "tc": "將軍澳綫",
+  "color": "#7D499D"
+ },
+ "source": {
+  "stations": "OpenStreetMap / data.gov.hk public MTR Next Train feed",
+  "license": "ODbL / Public Open Data"
+ },
+ "physics": {
+  "speedCapKmh": 95,
+  "auditSpeedCapKmh": 105,
+  "dwellSec": 30,
+  "mintHorizonMin": 12,
+  "blindMaxMs": 360000,
+  "showWaitTerminusSec": 360
+ },
+ "directions": {
+  "UP": {
+   "dirSign": 1,
+   "origins": [
+    "NOP"
+   ],
+   "primaryDest": "POA",
+   "labelTc": "往寶琳／康城",
+   "labelEn": "to Po Lam / LOHAS Park"
+  },
+  "DOWN": {
+   "dirSign": -1,
+   "origins": [
+    "POA",
+    "LHP"
+   ],
+   "primaryDest": "NOP",
+   "labelTc": "往北角",
+   "labelEn": "to North Point"
+  }
+ },
+ "termini": {
+  "NOP": {
+   "platforms": 2,
+   "inDir": "DOWN",
+   "outDir": "UP"
+  },
+  "POA": {
+   "platforms": 1,
+   "inDir": "UP",
+   "outDir": "DOWN"
+  },
+  "LHP": {
+   "platforms": 2,
+   "inDir": "UP",
+   "outDir": "DOWN"
+  }
+ },
+ "optionalStations": [],
+ "stations": {
+  "NOP": {
+   "en": "North Point",
+   "tc": "北角",
+   "lng": 114.20039,
+   "lat": 22.29118
+  },
+  "QUB": {
+   "en": "Quarry Bay",
+   "tc": "鰂魚涌",
+   "lng": 114.2087,
+   "lat": 22.28857
+  },
+  "YAT": {
+   "en": "Yau Tong",
+   "tc": "油塘",
+   "lng": 114.237,
+   "lat": 22.298
+  },
+  "TIK": {
+   "en": "Tiu Keng Leng",
+   "tc": "調景嶺",
+   "lng": 114.25264,
+   "lat": 22.30426
+  },
+  "TKO": {
+   "en": "Tseung Kwan O",
+   "tc": "將軍澳",
+   "lng": 114.26001,
+   "lat": 22.30744
+  },
+  "HAH": {
+   "en": "Hang Hau",
+   "tc": "坑口",
+   "lng": 114.26431,
+   "lat": 22.31574
+  },
+  "POA": {
+   "en": "Po Lam",
+   "tc": "寶琳",
+   "lng": 114.25787,
+   "lat": 22.32256
+  },
+  "LHP": {
+   "en": "LOHAS Park",
+   "tc": "康城",
+   "lng": 114.26873,
+   "lat": 22.29559
+  }
+ },
+ "routes": [
+  {
+   "id": "TKL-UT-POA",
+   "line": "TKL",
+   "dir": "UP",
+   "stations": [
+    "NOP",
+    "QUB",
+    "YAT",
+    "TIK",
+    "TKO",
+    "HAH",
+    "POA"
+   ]
+  },
+  {
+   "id": "TKL-UT-LHP",
+   "line": "TKL",
+   "dir": "UP",
+   "stations": [
+    "NOP",
+    "QUB",
+    "YAT",
+    "TIK",
+    "TKO",
+    "LHP"
+   ]
+  },
+  {
+   "id": "TKL-DT-POA",
+   "line": "TKL",
+   "dir": "DOWN",
+   "stations": [
+    "POA",
+    "HAH",
+    "TKO",
+    "TIK",
+    "YAT",
+    "QUB",
+    "NOP"
+   ]
+  },
+  {
+   "id": "TKL-DT-LHP",
+   "line": "TKL",
+   "dir": "DOWN",
+   "stations": [
+    "LHP",
+    "TKO",
+    "TIK",
+    "YAT",
+    "QUB",
+    "NOP"
+   ]
+  }
+ ],
+ "edges": [
+  {
+   "from": "NOP",
+   "to": "QUB",
+   "km": 1.04,
+   "priorSec": 90,
+   "priorSecRev": 90
+  },
+  {
+   "from": "QUB",
+   "to": "YAT",
+   "km": 3.56,
+   "priorSec": 210,
+   "priorSecRev": 210
+  },
+  {
+   "from": "YAT",
+   "to": "TIK",
+   "km": 2.02,
+   "priorSec": 150,
+   "priorSecRev": 150
+  },
+  {
+   "from": "TIK",
+   "to": "TKO",
+   "km": 0.96,
+   "priorSec": 90,
+   "priorSecRev": 90
+  },
+  {
+   "from": "TKO",
+   "to": "HAH",
+   "km": 1.18,
+   "priorSec": 90,
+   "priorSecRev": 90
+  },
+  {
+   "from": "HAH",
+   "to": "POA",
+   "km": 1.16,
+   "priorSec": 90,
+   "priorSecRev": 90
+  },
+  {
+   "from": "TKO",
+   "to": "LHP",
+   "km": 1.83,
+   "priorSec": 180,
+   "priorSecRev": 180
+  }
+ ]
+}

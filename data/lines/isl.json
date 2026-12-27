@@ -1,0 +1,321 @@
+{
+ "line": "ISL",
+ "meta": {
+  "en": "Island Line",
+  "tc": "港島綫",
+  "color": "#007DC5"
+ },
+ "source": {
+  "stations": "OpenStreetMap / data.gov.hk public MTR Next Train feed",
+  "license": "ODbL / Public Open Data"
+ },
+ "physics": {
+  "speedCapKmh": 95,
+  "auditSpeedCapKmh": 105,
+  "dwellSec": 30,
+  "mintHorizonMin": 12,
+  "blindMaxMs": 360000,
+  "showWaitTerminusSec": 360
+ },
+ "directions": {
+  "UP": {
+   "dirSign": 1,
+   "origins": [
+    "KET"
+   ],
+   "primaryDest": "CHW",
+   "labelTc": "往柴灣",
+   "labelEn": "to Chai Wan"
+  },
+  "DOWN": {
+   "dirSign": -1,
+   "origins": [
+    "CHW"
+   ],
+   "primaryDest": "KET",
+   "labelTc": "往堅尼地城",
+   "labelEn": "to Kennedy Town"
+  }
+ },
+ "termini": {
+  "KET": {
+   "platforms": 2,
+   "inDir": "DOWN",
+   "outDir": "UP"
+  },
+  "CHW": {
+   "platforms": 2,
+   "inDir": "UP",
+   "outDir": "DOWN"
+  }
+ },
+ "optionalStations": [],
+ "stations": {
+  "KET": {
+   "en": "Kennedy Town",
+   "tc": "堅尼地城",
+   "lng": 114.1284,
+   "lat": 22.28121
+  },
+  "HKU": {
+   "en": "HKU",
+   "tc": "香港大學",
+   "lng": 114.13556,
+   "lat": 22.28405
+  },
+  "SYP": {
+   "en": "Sai Ying Pun",
+   "tc": "西營盤",
+   "lng": 114.1427,
+   "lat": 22.28551
+  },
+  "SHW": {
+   "en": "Sheung Wan",
+   "tc": "上環",
+   "lng": 114.15201,
+   "lat": 22.2866
+  },
+  "CEN": {
+   "en": "Central",
+   "tc": "中環",
+   "lng": 114.15768,
+   "lat": 22.28215
+  },
+  "ADM": {
+   "en": "Admiralty",
+   "tc": "金鐘",
+   "lng": 114.16435,
+   "lat": 22.27942
+  },
+  "WAC": {
+   "en": "Wan Chai",
+   "tc": "灣仔",
+   "lng": 114.17263,
+   "lat": 22.27755
+  },
+  "CAB": {
+   "en": "Causeway Bay",
+   "tc": "銅鑼灣",
+   "lng": 114.18424,
+   "lat": 22.28019
+  },
+  "TIH": {
+   "en": "Tin Hau",
+   "tc": "天后",
+   "lng": 114.19185,
+   "lat": 22.28224
+  },
+  "FOH": {
+   "en": "Fortress Hill",
+   "tc": "炮台山",
+   "lng": 114.19359,
+   "lat": 22.28791
+  },
+  "NOP": {
+   "en": "North Point",
+   "tc": "北角",
+   "lng": 114.20039,
+   "lat": 22.29118
+  },
+  "QUB": {
+   "en": "Quarry Bay",
+   "tc": "鰂魚涌",
+   "lng": 114.2087,
+   "lat": 22.28857
+  },
+  "TAK": {
+   "en": "Tai Koo",
+   "tc": "太古",
+   "lng": 114.21648,
+   "lat": 22.28465
+  },
+  "SWH": {
+   "en": "Sai Wan Ho",
+   "tc": "西灣河",
+   "lng": 114.22182,
+   "lat": 22.28218
+  },
+  "SKW": {
+   "en": "Shau Kei Wan",
+   "tc": "筲箕灣",
+   "lng": 114.22895,
+   "lat": 22.27923
+  },
+  "HFC": {
+   "en": "Heng Fa Chuen",
+   "tc": "杏花邨",
+   "lng": 114.23971,
+   "lat": 22.27664
+  },
+  "CHW": {
+   "en": "Chai Wan",
+   "tc": "柴灣",
+   "lng": 114.23711,
+   "lat": 22.26458
+  }
+ },
+ "routes": [
+  {
+   "id": "ISL-UT",
+   "line": "ISL",
+   "dir": "UP",
+   "stations": [
+    "KET",
+    "HKU",
+    "SYP",
+    "SHW",
+    "CEN",
+    "ADM",
+    "WAC",
+    "CAB",
+    "TIH",
+    "FOH",
+    "NOP",
+    "QUB",
+    "TAK",
+    "SWH",
+    "SKW",
+    "HFC",
+    "CHW"
+   ]
+  },
+  {
+   "id": "ISL-DT",
+   "line": "ISL",
+   "dir": "DOWN",
+   "stations": [
+    "CHW",
+    "HFC",
+    "SKW",
+    "SWH",
+    "TAK",
+    "QUB",
+    "NOP",
+    "FOH",
+    "TIH",
+    "CAB",
+    "WAC",
+    "ADM",
+    "CEN",
+    "SHW",
+    "SYP",
+    "HKU",
+    "KET"
+   ]
+  }
+ ],
+ "edges": [
+  {
+   "from": "KET",
+   "to": "HKU",
+   "km": 0.92,
+   "priorSec": 90,
+   "priorSecRev": 90
+  },
+  {
+   "from": "HKU",
+   "to": "SYP",
+   "km": 0.87,
+   "priorSec": 90,
+   "priorSecRev": 90
+  },
+  {
+   "from": "SYP",
+   "to": "SHW",
+   "km": 1.11,
+   "priorSec": 90,
+   "priorSecRev": 90
+  },
+  {
+   "from": "SHW",
+   "to": "CEN",
+   "km": 0.88,
+   "priorSec": 90,
+   "priorSecRev": 90
+  },
+  {
+   "from": "CEN",
+   "to": "ADM",
+   "km": 0.86,
+   "priorSec": 90,
+   "priorSecRev": 90
+  },
+  {
+   "from": "ADM",
+   "to": "WAC",
+   "km": 1.01,
+   "priorSec": 90,
+   "priorSecRev": 90
+  },
+  {
+   "from": "WAC",
+   "to": "CAB",
+   "km": 1.41,
+   "priorSec": 90,
+   "priorSecRev": 90
+  },
+  {
+   "from": "CAB",
+   "to": "TIH",
+   "km": 0.94,
+   "priorSec": 90,
+   "priorSecRev": 90
+  },
+  {
+   "from": "TIH",
+   "to": "FOH",
+   "km": 0.75,
+   "priorSec": 90,
+   "priorSecRev": 90
+  },
+  {
+   "from": "FOH",
+   "to": "NOP",
+   "km": 0.91,
+   "priorSec": 90,
+   "priorSecRev": 90
+  },
+  {
+   "from": "NOP",
+   "to": "QUB",
+   "km": 1.04,
+   "priorSec": 90,
+   "priorSecRev": 90
+  },
+  {
+   "from": "QUB",
+   "to": "TAK",
+   "km": 1.05,
+   "priorSec": 90,
+   "priorSecRev": 90
+  },
+  {
+   "from": "TAK",
+   "to": "SWH",
+   "km": 0.71,
+   "priorSec": 90,
+   "priorSecRev": 90
+  },
+  {
+   "from": "SWH",
+   "to": "SKW",
+   "km": 0.92,
+   "priorSec": 90,
+   "priorSecRev": 90
+  },
+  {
+   "from": "SKW",
+   "to": "HFC",
+   "km": 1.32,
+   "priorSec": 90,
+   "priorSecRev": 90
+  },
+  {
+   "from": "HFC",
+   "to": "CHW",
+   "km": 1.57,
+   "priorSec": 120,
+   "priorSecRev": 120
+  }
+ ]
+}
