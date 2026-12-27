@@ -8,7 +8,8 @@ import { createEdgeTracker, createTracker, follow, SAFE_SPACING_KM, TERMINAL_MIN
 import { estimateTrains, setChainToleranceMs, setHopModel } from "../lib/mtr-estimate.js"
 import { createNetwork } from "../lib/mtr-network.js"
 import { STRINGS } from "../assets/strings.js"
-import { nextTheme, normalizeQuery, resolveTheme, sortByDue } from "../assets/helpers.js"
+import { nextTheme, normalizeQuery, resolveLineCode, resolveTheme, sortByDue } from "../assets/helpers.js"
+import { BRANCH_UP_X, TRACK_UP_X, computeLineLayout, interchangesFor, linePalette } from "../assets/line-meta.js"
 import { CAPSULE_ALPHA, CAPSULE_RING, MIN_CAPSULE_CONTRAST, STATION_COLORS, THEME_BG, capsuleColor, contrastRatio, hexToRgb, paintedCapsule, rgbToHsl } from "../assets/station-colors.js"
 import { DWELL_SEC, TURN_MIN_SEC, buildSchedule, hhmm, passedCount } from "../assets/train-schedule.js"
 import { hkToday, pickObservedTemp, weatherLine } from "../assets/weather.js"
@@ -1166,6 +1167,68 @@ check(contrastRatio("#ffffff", STATION_COLORS.MEF.bg) > 3 && contrastRatio("#fff
   check(Boolean(coasting), "DRL 2-station train coasts DIS->SUN after origin jumps from ttnt=0 to 9")
 }
 
+// ---------------------------------------------------------------------------
+// Multi-line UI metadata, WCAG palettes & DAG layout tests (Stage 2B)
+{
+  const idx = read("data/lines/index.json")
+  const validCodes = idx.lines.map((l) => l.code)
+  const blendRgb = (fgHex, bgHex, a) => {
+    const f = hexToRgb(fgHex), b = hexToRgb(bgHex)
+    return f.map((v, i) => v * a + b[i] * (1 - a))
+  }
+  for (const entry of idx.lines) {
+    for (const dark of [false, true]) {
+      const label = `${entry.code} ${dark ? "dark" : "light"}`
+      const bg = THEME_BG[dark ? "dark" : "light"]
+      const pal = linePalette(entry.color, dark)
+      check(contrastRatio(pal.up, bg) >= 3.0, `${label} up stroke >= 3:1`)
+      check(contrastRatio(pal.down, bg) >= 3.0, `${label} down stroke >= 3:1`)
+      check(contrastRatio(pal.upInk, bg) >= 4.5, `${label} upInk >= 4.5:1 on bg`)
+      check(contrastRatio(pal.downInk, bg) >= 4.5, `${label} downInk >= 4.5:1 on bg`)
+      check(contrastRatio(pal.upInk, blendRgb(pal.up, bg, 0.14)) >= 4.5, `${label} upInk >= 4.5:1 on 14% tint`)
+      check(contrastRatio(pal.downInk, blendRgb(pal.down, bg, 0.14)) >= 4.5, `${label} downInk >= 4.5:1 on 14% tint`)
+      check(contrastRatio(pal.pillBg, pal.pillInk) >= 4.5, `${label} pillInk >= 4.5:1 on pillBg`)
+    }
+  }
+
+  // resolveLineCode precedence: ?line= > #HASH > saved > default.
+  check(resolveLineCode(validCodes, "TML", { search: "?line=eal", hash: "#KTL", saved: "ISL" }) === "EAL", "query param wins over hash/saved")
+  check(resolveLineCode(validCodes, "TML", { search: "", hash: "#drl", saved: "ISL" }) === "DRL", "hash wins over saved")
+  check(resolveLineCode(validCodes, "TML", { search: "", hash: "", saved: "tkl" }) === "TKL", "saved wins over default")
+  check(resolveLineCode(validCodes, "TML", { search: "?line=BAD", hash: "#NOPE", saved: "ZZZ" }) === "TML", "invalid codes fall back to default TML")
+
+  // Layout orientation & branching rules.
+  const tmlCfg = read("data/lines/tml.json")
+  const tmlLayout = computeLineLayout(tmlCfg, model)
+  check(tmlLayout.visualOrder.length === 27 && tmlLayout.visualOrder[0] === "TUM" && tmlLayout.visualOrder.at(-1) === "WKS", "TML layout puts TUM top and WKS bottom")
+
+  const tklCfg = read("data/lines/tkl.json")
+  const tklLayout = computeLineLayout(tklCfg, createModel(tklCfg, null))
+  check(tklLayout.visualOrder.length === 8 && tklLayout.visualOrder[0] === "POA" && tklLayout.visualOrder.at(-1) === "NOP", "TKL layout puts POA top and NOP bottom")
+  const lhpRow = tklLayout.rows.find((r) => r.code === "LHP")
+  check(lhpRow?.isBranch === true && lhpRow.upX === BRANCH_UP_X, "TKL LHP row sits on indented right branch")
+  check(tklLayout.edges.some((e) => e.from === "LHP" && e.to === "TKO" && e.kind === "fork"), "TKL has curved LHP->TKO fork edge")
+
+  const ealCfg = read("data/lines/eal.json")
+  const ealModel = createModel(ealCfg, null)
+  const ealCollapsed = computeLineLayout(ealCfg, ealModel, { racActive: false })
+  const ealExpanded = computeLineLayout(ealCfg, ealModel, { racActive: true })
+  check(ealCollapsed.visualOrder.length === 15 && !ealCollapsed.visualOrder.includes("RAC"), "EAL non-race layout collapses RAC (15 rows)")
+  check(ealExpanded.visualOrder.length === 16 && ealExpanded.visualOrder.includes("RAC"), "EAL race-day layout expands RAC (16 rows)")
+  check(ealExpanded.rows.find((r) => r.code === "RAC")?.isBranch === true, "EAL RAC sits on indented branch")
+  check(ealExpanded.rows.find((r) => r.code === "FOT")?.hasParallelBeside === true, "EAL FOT shifts name right when RAC is expanded")
+  check(ealExpanded.shortestPath("SHT", "UNI")?.length >= 2, "EAL shortestPath finds SHT->UNI")
+
+  const drlCfg = read("data/lines/drl.json")
+  const drlLayout = computeLineLayout(drlCfg, createModel(drlCfg, null))
+  check(drlLayout.visualOrder.join(",") === "SUN,DIS" && drlLayout.rows[0].upX === TRACK_UP_X, "DRL puts SUN top and DIS bottom")
+
+  // Interchanges exclude active line.
+  check(interchangesFor("ADM", "ISL").some(([l]) => l === "TWL") && !interchangesFor("ADM", "ISL").some(([l]) => l === "ISL"), "ADM interchanges exclude active ISL")
+  check(interchangesFor("TUM", "TML").some(([l]) => l === "LR"), "TUM includes Light Rail interchange")
+  check(interchangesFor("AUS", "TML").some(([l]) => l === "HSR"), "AUS includes HSR interchange")
+}
+
 if (failed) process.exit(1)
-console.log("✓ model ok: geometry, monotonic motion, calibration, headway, frame-rate independence, tracker identity, phone two-frame, 06:45 & multi-line DAG regressions")
+console.log("✓ model ok: geometry, monotonic motion, calibration, headway, frame-rate independence, tracker identity, phone two-frame, 06:45, multi-line DAG & UI layout regressions")
 console.log("✓ schedule ok: 27-station readout, three-tier turn-around, short trips, contrast-checked capsules and type")

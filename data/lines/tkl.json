@@ -212,5 +212,12 @@
    "priorSec": 180,
    "priorSecRev": 180
   }
+ ],
+ "tunnels": [
+  {
+   "from": "QUB",
+   "to": "YAT",
+   "name": "東區海底隧道"
+  }
  ]
 }

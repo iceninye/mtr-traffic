@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="dark light">
 <meta name="theme-color" content="#070b14">
-<meta name="description" content="屯馬綫列車動態圖 — 只用港鐵公開到站倒數推算列車位置，27 站實時班次。Tuen Ma Line live train diagram, estimated from MTR open arrival countdowns only.">
+<meta name="description" content="港鐵 10 條重鐵綫實時列車動態圖 — 只用港鐵公開到站倒數推算列車位置。MTR 10-line live train diagram, estimated from MTR open arrival countdowns only.">
 <title>屯馬綫列車動態圖 · Tuen Ma Line Live</title>
 <link rel="stylesheet" href="assets/app.css">
 <script>
@@ -19,7 +19,7 @@ try {
 </script>
 <link rel="icon" href="assets/icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png">
-<meta name="apple-mobile-web-app-title" content="屯馬綫動態圖">
+<meta name="apple-mobile-web-app-title" content="港鐵動態圖">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <link rel="manifest" href="site.webmanifest">
@@ -39,6 +39,8 @@ try {
            weather (assets/weather.js, its own slow poll). -->
       <div class="clock" id="clock"><b>--:--:--</b><span class="wx" id="wx"></span></div>
     </div>
+
+    <nav class="line-bar" id="line-bar" aria-label="港鐵路綫選擇"></nav>
 
     <div class="status-bar">
       <div class="status">

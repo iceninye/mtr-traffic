@@ -20,6 +20,30 @@ export function sortByDue(list) {
 }
 
 export const THEME_KEY = "mtr-traffic-theme"
+export const LINE_KEY = "mtr-traffic-line"
+
+// Resolve initial MTR line code: ?line=CODE > #CODE > saved preference > default.
+export function resolveLineCode(validCodes, defaultCode = "TML", { search = "", hash = "", saved = null } = {}) {
+  const valid = new Set((validCodes ?? []).map((c) => String(c).toUpperCase()))
+  const pick = (raw) => {
+    if (typeof raw !== "string") return null
+    const code = raw.trim().toUpperCase()
+    return code && valid.has(code) ? code : null
+  }
+  try {
+    const params = new URLSearchParams(search)
+    const fromQuery = pick(params.get("line"))
+    if (fromQuery) return fromQuery
+  } catch {
+    // Malformed query string falls through to hash/saved/default.
+  }
+  const rawHash = String(hash ?? "").replace(/^#/, "")
+  const fromHash = pick(rawHash)
+  if (fromHash) return fromHash
+  const fromSaved = pick(saved)
+  if (fromSaved) return fromSaved
+  return pick(defaultCode) ?? [...valid][0] ?? defaultCode
+}
 
 export function prefersDarkMode(matchMedia) {
   return Boolean(matchMedia?.("(prefers-color-scheme: dark)").matches)

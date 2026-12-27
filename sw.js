@@ -3,13 +3,14 @@
 // handler below passes them straight through — nothing stale is ever replayed
 // while the network is up.
 
-const CACHE = "mtr-traffic-shell-v15"
+const CACHE = "mtr-traffic-shell-v16"
 const SHELL = [
   "./",
   "index.html",
   "site.webmanifest",
   "assets/app.css",
   "assets/app.js",
+  "assets/line-meta.js",
   "assets/strings.js",
   "assets/helpers.js",
   "assets/station-colors.js",
@@ -33,8 +34,19 @@ const SHELL = [
   "data/tml-network.json",
   "data/tml-track.json",
   "data/config.json",
-  // Fetched at runtime, so the import graph below cannot find it.
+  // Fetched at runtime, so the import graph below cannot find them.
   "data/tml-stations-info.json",
+  "data/lines/index.json",
+  "data/lines/ael.json",
+  "data/lines/drl.json",
+  "data/lines/eal.json",
+  "data/lines/isl.json",
+  "data/lines/ktl.json",
+  "data/lines/sil.json",
+  "data/lines/tcl.json",
+  "data/lines/tkl.json",
+  "data/lines/tml.json",
+  "data/lines/twl.json",
 ]
 
 self.addEventListener("install", (event) => {

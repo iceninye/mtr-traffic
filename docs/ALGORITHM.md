@@ -114,4 +114,11 @@
 
 驗證器（[tools/validate_model.mjs](../tools/validate_model.mjs)）除內建幾何、單調運動、校正、班距、幀率無關性同身分守恒斷言外，另將 **2026-12-16 手機實測嘅兩輪真實看板**（06:06:19 與 06:06:57，非峰班距 6.7 分）寫成永久回歸：兩輪 `SIH` 讀 `2,8`、`TIS` 讀 `6,12` 都證明 SIH→TIS 區間無下行車，斷言該區間必須淨空；`KSR` 由 `3,8` 變 `2,8` 期間，喺 YUL→KSR 行駛嘅下行車必須保留原本 `run.id` 並嚴格向前。呢兩條斷言喺 v0.7.0 引擎下必定失敗（對照組已驗證），就係手機見到嘅兩個毛病。
 
-CI（[.github/workflows/test.yml](../.github/workflows/test.yml)）對 8 段黃金考卷閘住全部十條：③⑤⑥ 與 `segmentConservation.speed` 為絕對零，①②④⑦⑧⑨⑩ 同總量為按本輪實測訂下嘅上限（`≤ 12／12／12／30／100／10／20`、總量 `≤ 160`），並保留「`tools/fixtures/` 永不入 `sw.js`」嘅断言。
+CI（[.github/workflows/test.yml](../.github/workflows/test.yml)）對 TML 8 段黃金考卷及 9 段多綫考卷閘住全部十條：③⑤⑥⑨ 與 `segmentConservation.speed` 為絕對零，其餘分項與總量按實測訂下上限，並保留「`tools/fixtures/` 永不入 `sw.js`」嘅斷言。
+
+## v0.9.0 多綫 DAG 佈局與動態調色（Stage 2A / 2B）
+
+- **全 10 綫統一視覺方向**（[assets/line-meta.js](../assets/line-meta.js)）：`computeLineLayout()` 統一將 `UP` 目的地置頂（左側 `UP` 軌永遠向上、右側 `DOWN` 軌永遠向下）。Y 型分岔（`TKL LHP`、`EAL LMC`）插於分岔站上方右側縮排欄（`BRANCH_UP_X = 84`、`BRANCH_DN_X = 110`），以三次貝茲彎軌接駁主幹；`EAL RAC` 可選並聯支綫於無班次時完全摺疊，賽馬日展開於 `FOT` 旁並以 38px S 彎出入 `UNI` 與 `SHT`，確保 `FOT` 膠囊與站名互不重疊。
+- **曲線列車對位與膠囊避讓**：`syncTrains()` 按 `(dir, trunk|branch)` 分組，列車沿 `edgePoint()` 繪製並於 `CHIP_CLEAR = 17px`／`TRAIN_SPACING = 21px` 推開後以 `edgeXForY()` 反解彎軌 `x` 座標，確保任何車丸都貼緊自身軌道且不遮擋非自身站膠囊。
+- **主題調色盤（`linePalette()`）**：對其餘 9 綫港鐵標準色，保留主色相與 180° 補色，自動微調亮度使暗色與淺色兩主題皆滿足描邊對底色 ≥ 3:1、欄頭墨色對底色及 14% 着色 ≥ 4.5:1、以及作用中切換膠囊文字對底色 ≥ 4.5:1。`TML` 維持既有 `app.css` token 零變化。
+- **切換隔離與降級**：每次切換路綫遞增 `switchGen` 並觸發 `AbortController` 取消舊請求、重置全部追蹤器與畫面狀態；半數以上非可選站回報 `curr_time="-"` 時顯示「港鐵暫停更新此綫實時資料」；可選站（`EAL RAC`）遇空 `status=0` 靜默退避 300 秒。
