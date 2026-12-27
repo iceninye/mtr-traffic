@@ -244,7 +244,13 @@ export function defaultFareDest(order, code, preferred = null) {
   return order.find((c) => c !== code) ?? null
 }
 
-export function createStationCard({ host, strings, name, nameEn, order, estimateTrip, interchange, escapeHtml }) {
+function fallbackColors(lineHex) {
+  const bg = lineHex || "#4b5563"
+  const fg = contrastRatio("#ffffff", bg) >= 3.0 ? "#ffffff" : "#16202c"
+  return { bg, fg }
+}
+
+export function createStationCard({ host, strings, name, nameEn, order, estimateTrip, interchange, interchangeFor, escapeHtml, dirLabels, primaryDest, termini, lineColor }) {
   let openCode = null
   let returnFocus = null
   let openMeta = null
@@ -261,17 +267,24 @@ export function createStationCard({ host, strings, name, nameEn, order, estimate
 
   function trainsHtml(payload) {
     const t = s()
+    const labels = typeof dirLabels === "function" ? dirLabels() : null
     return DIRS.map(([dir, key, labelKey]) => {
       const rows = trainRows(payload?.[key])
-      const head = `<span class="sc-arrow" data-dir="${dir}" aria-hidden="true">${dir === "UP" ? "▲" : "▼"}</span>${escapeHtml(t[labelKey])}`
+      const dirLabel = labels?.[dir] ?? t[labelKey]
+      const head = `<span class="sc-arrow" data-dir="${dir}" aria-hidden="true">${dir === "UP" ? "▲" : "▼"}</span>${escapeHtml(dirLabel)}`
       if (!rows.length) return `<p class="sc-dir" data-dir="${dir}">${head}<em>${escapeHtml(t.cardTrainsNone)}</em></p>`
-      // The direction label already names the terminus, so the destination is
-      // only worth showing when the train stops short of it.
-      const dest = rows[0]?.dest && rows[0].dest !== (dir === "UP" ? "TUM" : "WKS")
+      const mainDest = typeof primaryDest === "function" ? primaryDest(dir) : (dir === "UP" ? "TUM" : "WKS")
+      // The direction label already names the primary terminus, so the
+      // destination is only worth showing when the train goes to a branch or short-turns.
+      const dest = rows[0]?.dest && rows[0].dest !== mainDest
         ? `<i>${escapeHtml(t.cardTo(name(rows[0].dest)))}</i>`
         : ""
+      const platVal = rows[0]?.plat
+      const plat = platVal
+        ? `<span class="sc-plat-tag${platVal.includes("/") ? " dual" : ""}">${escapeHtml(t.platTag(platVal))}</span>`
+        : ""
       const times = rows.map((row) => `<b>${escapeHtml(row.ttnt <= 0 ? t.due : t.cardMinutes(row.ttnt))}</b>`).join("")
-      return `<p class="sc-dir" data-dir="${dir}">${head}${dest}${times}</p>`
+      return `<p class="sc-dir" data-dir="${dir}">${head}${dest}${plat}${times}</p>`
     }).join("")
   }
 
@@ -291,7 +304,7 @@ export function createStationCard({ host, strings, name, nameEn, order, estimate
 
   function transitHtml(code, info) {
     const t = s()
-    const lines = interchange[code] ?? []
+    const lines = typeof interchangeFor === "function" ? (interchangeFor(code) ?? []) : (interchange?.[code] ?? [])
     const tags = lines
       .map(([line, color]) => {
         const tagInk = contrastRatio(color, "#ffffff") >= 4.5 ? "#ffffff" : "#16202c"
@@ -370,13 +383,14 @@ export function createStationCard({ host, strings, name, nameEn, order, estimate
         return `<option value="${escapeHtml(c)}"${sel}>${escapeHtml(`${idx} ${name(c)}`)}</option>`
       })
       .join("")
+    const hasFare = Boolean(lookupFare(openFares, code, dest))
     return (
       `<section class="sc-fare">` +
       `<div class="sc-fare-head"><h3>${escapeHtml(t.cardFareTitle)}</h3>` +
       `<label class="sc-fare-pick"><span>${escapeHtml(t.cardFareTo)}</span>` +
       `<select class="sc-fare-dest" aria-label="${escapeHtml(t.cardFareDestLabel)}">${options}</select></label></div>` +
       `<div class="sc-fare-panel">${farePanelHtml(code, dest)}</div>` +
-      `<p class="sc-note">${escapeHtml(t.cardFareNote)}</p>` +
+      `${hasFare ? `<p class="sc-note">${escapeHtml(t.cardFareNote)}</p>` : ""}` +
       `</section>`
     )
   }
@@ -500,15 +514,24 @@ export function createStationCard({ host, strings, name, nameEn, order, estimate
 
   function shell(code, info) {
     const t = s()
-    const colors = STATION_COLORS[code] ?? { bg: "#f7fbff", fg: "#16202c" }
-    const ink = stationText(code)
-    const palette = mosaicPalette(code)
+    const known = STATION_COLORS[code]
+    const colors = known ?? fallbackColors(typeof lineColor === "function" ? lineColor() : null)
+    const ink = known ? stationText(code) : colors.fg
+    const palette = known
+      ? mosaicPalette(code)
+      : { darkInk: relativeLuminance(ink) < 0.2 }
     host.style.setProperty("--sc-bg", colors.bg)
     host.style.setProperty("--sc-fg", ink)
-    host.style.setProperty("--sc-mosaic", mosaicDataUri(code))
+    if (known) host.style.setProperty("--sc-mosaic", mosaicDataUri(code))
+    else host.style.removeProperty("--sc-mosaic")
+    const termCfg = typeof termini === "function" ? termini(code) : null
+    const singleTag = termCfg?.platforms === 1
+      ? `<span class="sc-single-plat">${escapeHtml(t.singlePlatform)}</span>`
+      : ""
+    const hasStatic = Boolean(info)
     return (
       `<div class="scard-head" data-ink="${palette.darkInk ? "dark" : "light"}">` +
-      `<div class="scard-names"><b id="scard-title">${escapeHtml(name(code))}</b><span>${escapeHtml(nameEn(code))}</span></div>` +
+      `<div class="scard-names"><b id="scard-title">${escapeHtml(name(code))}${singleTag}</b><span>${escapeHtml(nameEn(code))}</span></div>` +
       `<button type="button" class="btn sc-close" aria-label="${escapeHtml(t.cardClose)}">×</button>` +
       `</div>` +
       navHtml(code) +
@@ -516,8 +539,8 @@ export function createStationCard({ host, strings, name, nameEn, order, estimate
       transitHtml(code, info) +
       `<section class="sc-trains"><h3>${escapeHtml(t.cardTrainsTitle)}</h3><div class="scard-trains"></div></section>` +
       fareSectionHtml(code) +
-      `<section class="sc-exits"><h3>${escapeHtml(t.cardExitsTitle)}</h3>${exitsHtml(info)}</section>` +
-      `<section class="sc-fac"><h3>${escapeHtml(t.cardFacilities)}</h3>${facilitiesHtml(info)}</section>` +
+      (hasStatic ? `<section class="sc-exits"><h3>${escapeHtml(t.cardExitsTitle)}</h3>${exitsHtml(info)}</section>` : "") +
+      (hasStatic ? `<section class="sc-fac"><h3>${escapeHtml(t.cardFacilities)}</h3>${facilitiesHtml(info)}</section>` : "") +
       documentsHtml(info) +
       sourcesHtml() +
       `</div>`

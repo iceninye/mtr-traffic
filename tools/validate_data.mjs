@@ -228,6 +228,15 @@ for (const entry of lineIndex.lines ?? []) {
   for (const [tCode, tCfg] of Object.entries(cfg.termini ?? {})) {
     check(cfg.stations[tCode] && (tCfg.platforms === 1 || tCfg.platforms === 2), `${entry.file} invalid terminus ${tCode}`)
   }
+  if (cfg.tunnels !== undefined) {
+    check(Array.isArray(cfg.tunnels), `${entry.file} tunnels must be an array`)
+    for (const tun of Array.isArray(cfg.tunnels) ? cfg.tunnels : []) {
+      check(
+        cfg.stations[tun?.from] && cfg.stations[tun?.to] && typeof tun?.name === "string" && tun.name.trim().length > 0,
+        `${entry.file} invalid tunnel ${tun?.from}>${tun?.to} (${tun?.name ?? ""})`,
+      )
+    }
+  }
 }
 
 if (failed) process.exit(1)

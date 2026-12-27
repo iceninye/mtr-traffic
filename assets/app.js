@@ -1,13 +1,14 @@
-// Tuen Ma Line live diagram — open data only.
+// MTR 10-line live diagram — open data only.
 //
 // The engine under lib/ chains the published next-train boards (MTR Next
 // Train API on data.gov.hk) into trains (mtr-estimate.js). lib/tml-model.js
 // places each train with a running-time model learned from the feed itself,
-// and lib/tml-motion.js keeps identities across snapshots and smooths
-// corrections. This file is only the view: one SVG with two tracks (up = to
-// Tuen Mun, down = to Wu Kai Sha), station spacing following track distance.
-// There is no timetable, duty, map or technical-data layer; see
-// docs/DECISIONS.md.
+// lib/mtr-occupancy.js proves adjacent-board occupancy across linear and
+// branching DAGs, and lib/tml-motion.js keeps identities across snapshots and
+// smooths corrections. This file is only the view: one SVG with unified UP-top
+// / DOWN-bottom dual tracks (plus Y-fork branches and collapsible parallel
+// Racecourse tracks on EAL). There is no timetable, duty, map or
+// technical-data layer; see docs/DECISIONS.md.
 
 import { hasServiceNotice, readNotice, readSchedule } from "../lib/mtr-schedule.js"
 import { estimateTrains, setChainToleranceMs, setHopModel } from "../lib/mtr-estimate.js"
@@ -17,9 +18,10 @@ import { createModel, measuredHeadways, smoothHeadway } from "../lib/tml-model.j
 import { createEdgeTracker, createTracker } from "../lib/tml-motion.js"
 import { createProxyFetch } from "../lib/mtr-proxy.js"
 import { STRINGS } from "./strings.js"
-import { THEME_KEY, escapeHtml, nextTheme, prefersDarkMode, readPref, resolveTheme, sortByDue, writePref } from "./helpers.js"
+import { LINE_KEY, THEME_KEY, escapeHtml, nextTheme, prefersDarkMode, readPref, resolveLineCode, resolveTheme, sortByDue, writePref } from "./helpers.js"
 import { ownReadings } from "./own-readings.js"
 import { STATION_COLORS, capsuleColor, contrastRatio } from "./station-colors.js"
+import { LINE_COMPACT, LINE_SHORT, PAD_BOTTOM, PAD_TOP, TRACK_DN_X, TRACK_UP_X, computeLineLayout, interchangesFor, linePalette } from "./line-meta.js"
 import { createStationCard } from "./station-card.js"
 import { createWeather } from "./weather.js"
 import { buildSchedule, passedCount, hhmm } from "./train-schedule.js"
@@ -33,21 +35,11 @@ const LEGACY_PAUSE_KEY = "mtr-traffic-paused"
 // v2 uses the open kinematic prior and strict fresh ttnt >= 1 filtering.
 const LEARN_KEY = "mtr-traffic-learned-v2"
 const LEGACY_LEARN_KEY = "mtr-traffic-learned-v1"
-// Exponential moving average smoothing for header headway stability.
-const HEADWAY_EMA_ALPHA = 0.35
 // The feed only re-reads a station once it is 20 s old, so refresh just after
-// that: every pass then reads all 27.
+// that: every pass then reads all stations on the line.
 const REFRESH_EVERY_MS = 20_500
 
-// Diagram geometry. Spacing between stations follows track distance, with a
-// floor so the shortest hops (0.75 km) still leave room for two-line labels.
-const PAD_TOP = 34
-const PAD_BOTTOM = 34
-const MIN_GAP = 62
-const PX_PER_KM = 24
-const TRACK_UP_X = 26
-const TRACK_DN_X = 56
-const NAME_X = 84
+// Diagram column & chip geometry (mirrors assets/line-meta.js & assets/app.css).
 const COL_W = 70
 const COL_GAP = 4
 const TRAIN_R = 9
@@ -55,9 +47,7 @@ const TRAIN_SPACING = 21
 // A chip must clear a station capsule it is not standing in: the pill is drawn
 // 7 px half-height and the chip body 9 px radius, with 1 px of air on top.
 const CHIP_CLEAR = TRAIN_R + 7 + 1
-// How many upcoming trains the two right-hand columns list. The boards still
-// carry every train the feed sends (up to 4) and the headway maths reads all
-// of them; this only trims what the diagram prints.
+// How many upcoming trains the two right-hand columns list.
 const MAX_TTNT = 2
 // Only trains whose gap to the one in front is this much longer than the
 // line's measured headway get a tag.
@@ -66,34 +56,10 @@ const GAP_SHOW_SEC = 60
 const PICK_GONE_MS = 8_000
 // Displayed headway (rounded to 1 decimal) at or under 4.0 min is busy.
 const BUSY_HEADWAY_MIN = 4.0
-const BUILD = { version: "0.8.1", commit: "dev" }
+const BUILD = { version: "0.9.0", commit: "dev" }
 
 const COLORS = { UP: "var(--up)", DOWN: "var(--down)" }
 
-// Interchanges, coloured as on the public MTR system map (including NWNT
-// Light Rail interchanges and Austin's pedestrian link to HK West Kowloon HSR).
-const INTERCHANGE = {
-  TUM: [["LR", "#D3A809"]],
-  SIH: [["LR", "#D3A809"]],
-  TIS: [["LR", "#D3A809"]],
-  YUL: [["LR", "#D3A809"]],
-  MEF: [["TWL", "#E2231A"]],
-  NAC: [["TCL", "#F7943E"]],
-  AUS: [["HSR", "#9D968D"]],
-  ETS: [["TWL", "#E2231A"]],
-  HUH: [["EAL", "#5EB6E4"]],
-  HOM: [["KTL", "#00AB4E"]],
-  DIH: [["KTL", "#00AB4E"]],
-  TAW: [["EAL", "#5EB6E4"]],
-}
-const DIAGRAM_LINE_SHORT = {
-  LR: "輕鐵",
-  TWL: "荃灣綫",
-  TCL: "東涌綫",
-  HSR: "高鐵",
-  EAL: "東鐵綫",
-  KTL: "觀塘綫",
-}
 const THEME_ICONS = {
   light:
     '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' +
@@ -102,11 +68,11 @@ const THEME_ICONS = {
     '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' +
     '<path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>',
 }
-const TUNNEL = { from: "KSR", to: "TWW", name: "大欖隧道" }
 
 const els = {
   title: document.getElementById("title"),
   sub: document.getElementById("sub"),
+  lineBar: document.getElementById("line-bar"),
   clock: document.getElementById("clock"),
   pulse: document.getElementById("pulse"),
   statusText: document.getElementById("status-text"),
@@ -133,20 +99,27 @@ const state = {
   loadedAtMs: 0,
   stationCount: 0,
   status: "loading",
-  // The last refresh threw before reading anything (an app bug, not the feed).
   crashed: false,
-  // Board reading -> id of the drawn train it belongs to (ownReadings).
   owners: null,
-  // Smoothed headway in seconds per direction, from the boards.
   measured: {},
-  // The tapped train (tracker id, stable across polls) or null for the line view.
   pickId: null,
-  // When a selection was lost by the train leaving service, for the notice.
   pickGoneAt: 0,
+  racActive: false,
+  blackout: false,
+  blackoutCount: 0,
+  nonOptionalCount: 0,
+  replayMode: false,
+  replayNowMs: 0,
 }
 
+let lineIndex = null
+let lineConfigCache = new Map()
+let tmlTrackCache = null
+let currentLine = "TML"
+let lineConfig = null
 let network = null
 let model = null
+let layout = null
 let edgeTracker = null
 let tracker = null
 let feed = null
@@ -157,13 +130,19 @@ let trainNodes = new Map()
 let card = null
 let weather = null
 let flashTimer = 0
-// Station code -> [up, down] 短程車 tag nodes, rebuilt with the diagram.
 let shortTags = new Map()
-// data/tml-stations-info.json, fetched the first time a station is tapped.
 let stationsInfo = null
 let stationsInfoPromise = null
+let switchGen = 0
+let switchAbort = null
+let replayRecords = null
+let replayNotice = null
 
 const t = () => STRINGS[LANG]
+const viewNow = () => (state.replayMode && state.replayNowMs ? state.replayNowMs : Date.now())
+const learnKeyFor = (code) => (code === "TML" ? LEARN_KEY : `${LEARN_KEY}-${code}`)
+const lineEntries = () => lineIndex?.lines ?? []
+const lineEntry = (code) => lineEntries().find((item) => item.code === code) ?? null
 
 function effectiveTheme() {
   const sysDark = prefersDarkMode(typeof matchMedia === "function" ? matchMedia : null)
@@ -184,14 +163,79 @@ function applyTheme(mode = effectiveTheme()) {
     if (els.themeIcon) els.themeIcon.innerHTML = THEME_ICONS[mode]
     if (els.themeLabel) els.themeLabel.textContent = isLight ? s.themeDay : s.themeNight
   }
+  applyLinePalette()
+  paintLineBar()
+}
+
+function applyLinePalette() {
+  const rootStyle = document.documentElement.style
+  if (!lineConfig || currentLine === "TML") {
+    rootStyle.removeProperty("--up")
+    rootStyle.removeProperty("--down")
+    rootStyle.removeProperty("--up-ink")
+    rootStyle.removeProperty("--down-ink")
+    return
+  }
+  const pal = linePalette(lineConfig.meta?.color, effectiveTheme() === "dark")
+  rootStyle.setProperty("--up", pal.up)
+  rootStyle.setProperty("--down", pal.down)
+  rootStyle.setProperty("--up-ink", pal.upInk)
+  rootStyle.setProperty("--down-ink", pal.downInk)
+}
+
+function buildLineBar() {
+  if (!els.lineBar) return
+  els.lineBar.setAttribute("aria-label", t().lineBarLabel)
+  els.lineBar.replaceChildren()
+  for (const entry of lineEntries()) {
+    const btn = document.createElement("button")
+    btn.type = "button"
+    btn.className = "line-pill"
+    btn.dataset.line = entry.code
+    btn.setAttribute("aria-label", `${entry.tc} ${entry.en}`)
+    btn.style.setProperty("--lc", entry.color)
+    const dot = document.createElement("span")
+    dot.className = "line-pill-dot"
+    dot.setAttribute("aria-hidden", "true")
+    const label = document.createElement("span")
+    label.textContent = entry.tc
+    btn.append(dot, label)
+    els.lineBar.append(btn)
+  }
+  paintLineBar()
+}
+
+function paintLineBar() {
+  if (!els.lineBar) return
+  const dark = effectiveTheme() === "dark"
+  for (const btn of els.lineBar.querySelectorAll(".line-pill")) {
+    const code = btn.dataset.line
+    const active = code === currentLine
+    btn.dataset.active = active ? "1" : "0"
+    btn.setAttribute("aria-pressed", String(active))
+    const entry = lineEntry(code)
+    if (entry) {
+      const pal = linePalette(entry.color, dark)
+      btn.style.setProperty("--pill-bg", pal.pillBg)
+      btn.style.setProperty("--pill-ink", pal.pillInk)
+    }
+  }
+}
+
+function dirLabel(dir) {
+  const s = t()
+  const cfg = lineConfig?.directions?.[dir]
+  if (cfg?.labelTc) return cfg.labelTc
+  return dir === "UP" ? s.toTum : s.toWks
 }
 
 function populateStationJump() {
   if (!els.stationJump || !network) return
   const s = t()
+  const list = layout?.visualOrder ?? order
   els.stationJump.setAttribute("aria-label", s.jumpLabel)
   const opts = [`<option value="">${escapeHtml(s.jumpPlaceholder)}</option>`]
-  order.forEach((code, index) => {
+  list.forEach((code, index) => {
     const num = String(index + 1).padStart(2, "0")
     opts.push(`<option value="${escapeHtml(code)}">${escapeHtml(`${num} ${network.name(code, LANG)}`)}</option>`)
   })
@@ -207,14 +251,20 @@ function syncOpenRow(activeCode) {
 
 function estimateTrip(fromCode, toCode) {
   if (!model || !fromCode || !toCode || fromCode === toCode) return null
-  const i = order.indexOf(fromCode)
-  const j = order.indexOf(toCode)
-  if (i < 0 || j < 0 || i === j) return null
-  const path = i < j ? order.slice(i, j + 1) : order.slice(j, i + 1).reverse()
+  let path = layout?.shortestPath?.(fromCode, toCode) ?? null
+  if (!path) {
+    const i = order.indexOf(fromCode)
+    const j = order.indexOf(toCode)
+    if (i < 0 || j < 0 || i === j) return null
+    path = i < j ? order.slice(i, j + 1) : order.slice(j, i + 1).reverse()
+  }
   const secs = model.cumArrival(path).at(-1) ?? 0
-  const distKm = Math.abs((model.km(toCode) ?? 0) - (model.km(fromCode) ?? 0))
+  let distKm = 0
+  for (let i = 1; i < path.length; i += 1) {
+    distKm += model.hop(path[i - 1], path[i])?.km ?? 0
+  }
   return {
-    stops: Math.abs(j - i),
+    stops: Math.max(1, path.length - 1),
     km: distKm,
     minutes: Math.max(1, Math.round(secs / 60)),
   }
@@ -224,41 +274,33 @@ function estimateTrip(fromCode, toCode) {
 
 async function boot() {
   applyTheme()
-  const [netJson, track, config] = await Promise.all([
-    fetchJson("data/tml-network.json"),
-    fetchJson("data/tml-track.json").catch(() => null),
-    // Optional settings (data/config.json): feedProxy, see worker/README.md.
+  const [indexJson, config] = await Promise.all([
+    fetchJson("data/lines/index.json"),
     fetchJson("data/config.json").catch(() => ({})),
   ])
+  lineIndex = indexJson
   feedProxy = typeof config?.feedProxy === "string" && /^https:\/\//.test(config.feedProxy) ? config.feedProxy : ""
-  network = createNetwork(netJson)
-  model = createModel(netJson, track)
   try {
     localStorage.removeItem(LEGACY_LEARN_KEY)
     localStorage.removeItem(LEGACY_PAUSE_KEY)
-    model.importLearned(JSON.parse(readPref(LEARN_KEY) ?? "null"))
   } catch {
-    // A corrupt saved calibration is simply ignored; it relearns in minutes.
+    // Private mode / blocked storage.
   }
-  edgeTracker = createEdgeTracker(model)
-  tracker = createTracker(model)
-  order = model.order
-  // Chain board readings with the model's gap (dwell + run) per hop.
-  setHopModel((from, to) => model.arrivalGapMinutes(from, to))
-  feed = makeFeed()
-
-  applyStrings()
-  populateStationJump()
-  buildDiagram()
+  buildLineBar()
   card = createStationCard({
     host: els.stationCard,
     strings: t,
-    name: (code) => network.name(code, LANG),
-    nameEn: (code) => network.name(code, "en"),
-    order: () => order,
+    name: (code) => network?.name(code, LANG) ?? code,
+    nameEn: (code) => network?.name(code, "en") ?? code,
+    order: () => layout?.visualOrder ?? order,
     estimateTrip,
-    interchange: INTERCHANGE,
+    interchange: {},
     escapeHtml,
+    dirLabels: () => ({ UP: dirLabel("UP"), DOWN: dirLabel("DOWN") }),
+    primaryDest: (dir) => lineConfig?.directions?.[dir]?.primaryDest ?? (dir === "UP" ? "TUM" : "WKS"),
+    termini: (code) => lineConfig?.termini?.[code] ?? null,
+    lineColor: () => lineConfig?.meta?.color ?? null,
+    interchangeFor: (code) => interchangesFor(code, currentLine),
   })
   if (els.wx) {
     weather = createWeather(t)
@@ -266,22 +308,157 @@ async function boot() {
     weather.start()
   }
   wireControls()
-  render()
 
-  await refresh(true)
+  const params = new URLSearchParams(location.search)
+  const validCodes = lineEntries().map((item) => item.code)
+  const initialLine = resolveLineCode(validCodes, indexJson?.defaultLine ?? "TML", {
+    search: location.search,
+    hash: location.hash,
+    saved: readPref(LINE_KEY),
+  })
+  const replayUrl = params.get("replay")
+  await switchLine(initialLine, { updateUrl: false, replayUrl })
+
   requestAnimationFrame(loop)
-  // Nothing to repaint while the tab is hidden (saves battery); the visibilitychange
-  // handler repaints at once when the page comes back.
   setInterval(() => { if (!document.hidden) paintClock() }, 250)
-  // Countdowns age between feed reads: a "now" reading clears once its train leaves.
-  setInterval(() => { if (!document.hidden) render() }, 1000)
+  setInterval(() => { if (!document.hidden && !state.replayMode) render() }, 1000)
 }
 
-function makeFeed() {
-  // With a feedProxy the 27 station reads share one request; the proxy falls
-  // back to reading data.gov.hk directly whenever it fails.
+async function loadLineConfig(code) {
+  if (lineConfigCache.has(code)) return lineConfigCache.get(code)
+  const entry = lineEntry(code)
+  if (!entry) throw new Error(`Unknown line: ${code}`)
+  const cfg = await fetchJson(entry.file)
+  lineConfigCache.set(code, cfg)
+  return cfg
+}
+
+async function loadTmlTrack() {
+  if (tmlTrackCache !== null) return tmlTrackCache
+  tmlTrackCache = await fetchJson("data/tml-track.json").catch(() => null)
+  return tmlTrackCache
+}
+
+function resetLineState() {
+  clearTimeout(refreshTimer)
+  refreshTimer = 0
+  inFlight = null
+  failStreak = 0
+  clearTimeout(flashTimer)
+  flashTimer = 0
+  state.runs = []
+  state.data = null
+  state.loadedAtMs = 0
+  state.stationCount = 0
+  state.crashed = false
+  state.owners = null
+  state.measured = {}
+  state.pickId = null
+  state.pickGoneAt = 0
+  state.racActive = false
+  state.blackout = false
+  state.blackoutCount = 0
+  state.nonOptionalCount = 0
+  state.replayMode = false
+  state.replayNowMs = 0
+  replayRecords = null
+  replayNotice = null
+  edgeTracker?.clear()
+  tracker?.clear()
+  card?.close()
+  syncOpenRow(null)
+  trainNodes = new Map()
+  shortTags = new Map()
+  alertHtml = null
+  els.alert.dataset.show = "0"
+  els.alert.innerHTML = ""
+  els.pickBar.hidden = true
+  els.pickBar.replaceChildren()
+  delete els.pickBar.dataset.html
+  els.svg.replaceChildren()
+}
+
+async function switchLine(code, { updateUrl = true, replayUrl = null } = {}) {
+  const target = String(code ?? "").toUpperCase()
+  const entry = lineEntry(target)
+  if (!entry) return
+  const gen = ++switchGen
+  switchAbort?.abort()
+  switchAbort = new AbortController()
+  const { signal } = switchAbort
+
+  resetLineState()
+  currentLine = target
+  writePref(LINE_KEY, target)
+  paintLineBar()
+  const activePill = els.lineBar?.querySelector(`.line-pill[data-line="${CSS.escape(target)}"]`)
+  activePill?.scrollIntoView?.({ behavior: "smooth", inline: "center", block: "nearest" })
+
+  if (updateUrl && typeof history?.replaceState === "function") {
+    const url = new URL(location.href)
+    url.searchParams.set("line", target)
+    if (!replayUrl) url.searchParams.delete("replay")
+    url.hash = ""
+    history.replaceState(null, "", `${url.pathname}${url.search}`)
+  }
+
+  setStatus("loading")
+  let netJson
+  let track = null
+  try {
+    ;[netJson, track] = await Promise.all([
+      loadLineConfig(target),
+      target === "TML" ? loadTmlTrack() : Promise.resolve(null),
+    ])
+  } catch (error) {
+    if (gen !== switchGen) return
+    console.error("line load failed", error)
+    state.crashed = true
+    setStatus("error")
+    paintClock()
+    return
+  }
+  if (gen !== switchGen || signal.aborted) return
+
+  lineConfig = netJson
+  network = createNetwork(netJson)
+  model = createModel(netJson, track)
+  try {
+    model.importLearned(JSON.parse(readPref(learnKeyFor(target)) ?? "null"))
+  } catch {
+    // A corrupt saved calibration is simply ignored; it relearns in minutes.
+  }
+  edgeTracker = createEdgeTracker(model)
+  tracker = createTracker(model)
+  order = model.order
+  setHopModel((from, to) => model.arrivalGapMinutes(from, to))
+  feed = makeFeed(signal)
+  layout = computeLineLayout(lineConfig, model, { racActive: false })
+
+  applyLinePalette()
+  applyStrings()
+  populateStationJump()
+  buildDiagram()
+  render()
+
+  if (replayUrl) {
+    state.replayMode = true
+    await startReplay(replayUrl, gen)
+  } else {
+    await refresh(true, gen)
+  }
+}
+
+function makeFeed(signal) {
   const fetchImpl = feedProxy ? createProxyFetch({ proxyUrl: feedProxy }) : undefined
-  return createFeed(network, { readSchedule, readNotice, estimateTrains, lang: LANG, ...(fetchImpl ? { fetchImpl } : {}) })
+  return createFeed(network, {
+    readSchedule,
+    readNotice,
+    estimateTrains,
+    lang: LANG,
+    ...(fetchImpl ? { fetchImpl } : {}),
+    ...(signal ? { signal } : {}),
+  })
 }
 
 async function fetchJson(url) {
@@ -290,9 +467,6 @@ async function fetchJson(url) {
   return response.json()
 }
 
-// The station card's static data is only needed once a station is tapped, so
-// it is fetched on first use and kept for the session. A missing or unreadable
-// file leaves the card working with the live board alone.
 function loadStationsInfo() {
   stationsInfoPromise ??= fetchJson("data/tml-stations-info.json").catch(() => null)
   return stationsInfoPromise
@@ -306,14 +480,14 @@ function boardsByStation() {
 
 function cardPayload(code) {
   const board = boardsByStation().get(code)
+  const now = viewNow()
+  const tmlInfo = currentLine === "TML" ? (stationsInfo?.stations?.[code] ?? null) : null
   return {
-    info: stationsInfo?.stations?.[code] ?? null,
-    meta: stationsInfo?.meta ?? null,
-    fares: stationsInfo?.fares ?? null,
-    // The card lists every train the board sends (up to 4), not the two the
-    // right-hand columns print.
-    up: boardTrains(board, "UP"),
-    down: boardTrains(board, "DOWN"),
+    info: tmlInfo,
+    meta: currentLine === "TML" ? (stationsInfo?.meta ?? null) : null,
+    fares: currentLine === "TML" ? (stationsInfo?.fares ?? null) : null,
+    up: boardTrains(board, "UP", now),
+    down: boardTrains(board, "DOWN", now),
   }
 }
 
@@ -321,10 +495,10 @@ async function openStationCard(code) {
   if (!card || !code) return
   syncOpenRow(code)
   card.open(code, cardPayload(code))
-  if (stationsInfo === null) {
+  if (currentLine === "TML" && stationsInfo === null) {
+    const gen = switchGen
     stationsInfo = await loadStationsInfo()
-    // The card may have been closed, or another station opened, meanwhile.
-    if (card.isOpen() && card.code() === code) card.open(code, cardPayload(code))
+    if (gen === switchGen && card.isOpen() && card.code() === code) card.open(code, cardPayload(code))
   }
 }
 
@@ -343,47 +517,77 @@ function jumpToStation(code, { scroll = true, flash = true } = {}) {
   openStationCard(code)
 }
 
-// One refresh chain, never overlapping. After a failure it retries sooner
-// and backs off (5, 10, 20, 30 s) instead of waiting out the normal interval.
+/* --------------------------------------------------------------- refresh */
+
 const RETRY_MS = [5_000, 10_000, 20_000, 30_000]
-// Boards older than this mean the latest reads failed; the trains keep
-// moving on the model, but the status says the data is behind.
 const STALE_AFTER_MS = 45_000
 let refreshTimer = 0
 let inFlight = null
 let failStreak = 0
 
-function scheduleRefresh(delay) {
+function scheduleRefresh(delay, gen = switchGen) {
+  if (state.replayMode || gen !== switchGen) return
   clearTimeout(refreshTimer)
   state.nextRefreshAt = Date.now() + delay
-  refreshTimer = setTimeout(() => refresh(false), delay)
+  refreshTimer = setTimeout(() => refresh(false, gen), delay)
 }
 
-function refresh(first) {
+function refresh(first, gen = switchGen) {
+  if (state.replayMode || gen !== switchGen) return Promise.resolve()
   if (inFlight) return inFlight
-  inFlight = runRefresh(first).finally(() => {
+  const task = runRefresh(first, gen).finally(() => {
+    if (gen !== switchGen) return
     inFlight = null
-    if (state.status === "ok") {
+    if (state.status === "ok" || state.status === "blackout") {
       failStreak = 0
-      scheduleRefresh(REFRESH_EVERY_MS)
+      scheduleRefresh(REFRESH_EVERY_MS, gen)
     } else {
-      scheduleRefresh(RETRY_MS[Math.min(failStreak, RETRY_MS.length - 1)])
+      scheduleRefresh(RETRY_MS[Math.min(failStreak, RETRY_MS.length - 1)], gen)
       failStreak += 1
     }
   })
-  return inFlight
+  inFlight = task
+  return task
 }
 
-async function runRefresh(first) {
+function computeRacActive(snapshot, runs) {
+  if (!network?.isOptional?.("RAC")) return false
+  for (const b of snapshot?.boards ?? []) {
+    if (b.station === "RAC" && (b.trains?.length ?? 0) > 0) return true
+  }
+  for (const o of snapshot?.observations ?? []) {
+    if (o.station === "RAC" || o.viaRacecourse) return true
+  }
+  for (const r of runs ?? []) {
+    if (r.viaRacecourse || r.pos?.from === "RAC" || r.pos?.to === "RAC") return true
+  }
+  return false
+}
+
+function maybeToggleRac(snapshot, runs) {
+  const nextRac = computeRacActive(snapshot, runs)
+  if (nextRac === state.racActive) return
+  state.racActive = nextRac
+  layout = computeLineLayout(lineConfig, model, { racActive: nextRac })
+  populateStationJump()
+  buildDiagram()
+}
+
+async function runRefresh(first, gen = switchGen) {
   if (first) setStatus("loading")
   const at = Date.now()
+  const activeFeed = feed
+  const activeSignal = switchAbort?.signal
   try {
-    await feed.refresh(at)
-    const snapshot = feed.snapshot(at)
+    await activeFeed.refresh(at, undefined, activeSignal)
+    if (gen !== switchGen || activeSignal?.aborted) return
+    const snapshot = activeFeed.snapshot(at)
     state.crashed = false
-    // An explicit MTR suspension notice outranks cached boards and a generic
-    // stale/network status: stop every train at once.
-    if (feed.notice) {
+    state.blackoutCount = snapshot.blackoutCount ?? 0
+    state.nonOptionalCount = snapshot.nonOptionalCount ?? 0
+    state.blackout = state.nonOptionalCount > 0 && state.blackoutCount > state.nonOptionalCount / 2
+
+    if (activeFeed.notice) {
       edgeTracker?.clear()
       tracker?.clear()
       state.runs = []
@@ -392,45 +596,176 @@ async function runRefresh(first) {
       return
     }
     if (!snapshot.ok) {
-      // Nothing usable at all. Keep whatever was on screen.
+      if (state.blackout) {
+        edgeTracker?.clear()
+        tracker?.clear()
+        state.runs = []
+        setStatus("blackout")
+        render()
+        syncTrains()
+        return
+      }
       setStatus(state.data ? "stale" : "error")
+      render()
       return
     }
     state.data = snapshot
-    state.loadedAtMs = feed.newestAt || Date.now()
-    state.stationCount = feed.stationCount
+    state.loadedAtMs = activeFeed.newestAt || Date.now()
+    state.stationCount = activeFeed.stationCount
     placeTrains(snapshot, Date.now())
     state.runs = tracker.frame(Date.now(), state.pickId)
-    setStatus(Date.now() - state.loadedAtMs > STALE_AFTER_MS ? "stale" : "ok")
+    maybeToggleRac(snapshot, state.runs)
+    setStatus(state.blackout ? "blackout" : Date.now() - state.loadedAtMs > STALE_AFTER_MS ? "stale" : "ok")
     render()
-    // Draw now as well: animation frames do not run in a background tab.
     syncTrains()
   } catch (error) {
+    if (gen !== switchGen || activeSignal?.aborted) return
     console.warn("refresh failed", error)
-    // Before any data this would read as "can't reach"; say it is the app.
     state.crashed = true
-    setStatus(feed?.notice ? "notice" : state.data ? "stale" : "error")
+    setStatus(activeFeed?.notice ? "notice" : state.data ? "stale" : "error")
   }
 }
 
-// Chain this snapshot's readings into trains, hand them to the tracker, and
-// let the model learn from the chains.
+/* ---------------------------------------------------------------- replay */
+
+function normalizeReplayRecord(rec) {
+  const rawAt = rec.recordedAt ?? rec.passCompletedAt ?? rec.passStartedAt
+  const at = typeof rawAt === "number" ? rawAt : Date.parse(rawAt ?? "")
+  if (!Number.isFinite(at)) return null
+  const boards = []
+  const observations = []
+  let notice = null
+  let blackoutCount = 0
+  let nonOptionalCount = 0
+  const line = String(rec.line ?? currentLine).toUpperCase()
+  const entries = Object.entries(rec.boards ?? {})
+  for (const [sta, b] of entries) {
+    const isOpt = Boolean(network?.isOptional?.(sta))
+    if (!isOpt) nonOptionalCount += 1
+    if (!b || typeof b !== "object") continue
+    if (b.curr_time === "-" || b.curr_time === "") {
+      if (!isOpt) blackoutCount += 1
+      continue
+    }
+    const payload = {
+      status: b.status ?? (b.ok === false ? 0 : 1),
+      message: b.message ?? (b.ok === false ? "The contents are empty!" : "successful"),
+      url: b.url ?? "",
+      curr_time: b.curr_time,
+      isdelay: b.isdelay,
+      data: { [`${line}-${sta}`]: b },
+    }
+    const parsed = readSchedule(payload, line, sta)
+    if (parsed) {
+      boards.push(parsed.board)
+      observations.push(...parsed.observations)
+    } else {
+      const posted = readNotice(payload)
+      if (posted && !notice) notice = posted
+    }
+  }
+  return { at, boards, observations, notice, blackoutCount, nonOptionalCount }
+}
+
+function applyReplayStep(idx) {
+  if (!replayRecords?.length) return null
+  const clamped = Math.max(0, Math.min(replayRecords.length - 1, idx))
+  const rec = replayRecords[clamped]
+  state.replayNowMs = rec.at
+  state.loadedAtMs = rec.at
+  state.stationCount = rec.boards.length
+  state.blackoutCount = rec.blackoutCount
+  state.nonOptionalCount = rec.nonOptionalCount
+  state.blackout = rec.nonOptionalCount > 0 && rec.blackoutCount > rec.nonOptionalCount / 2
+  replayNotice = rec.notice
+  const snapshot = { ok: rec.boards.length > 0, observedAt: new Date(rec.at).toISOString(), boards: rec.boards, observations: rec.observations }
+  if (rec.notice) {
+    edgeTracker?.clear()
+    tracker?.clear()
+    state.runs = []
+    setStatus("notice")
+  } else if (state.blackout && rec.boards.length === 0) {
+    edgeTracker?.clear()
+    tracker?.clear()
+    state.runs = []
+    setStatus("blackout")
+  } else {
+    state.data = snapshot
+    placeTrains(snapshot, rec.at)
+    state.runs = tracker.frame(rec.at, state.pickId)
+    maybeToggleRac(snapshot, state.runs)
+    setStatus(state.blackout ? "blackout" : "ok")
+  }
+  render()
+  syncTrains()
+  return window.__mtrReplay.state()
+}
+
+async function startReplay(url, gen) {
+  try {
+    const res = await fetch(url)
+    if (!res.ok) throw new Error(`replay HTTP ${res.status}`)
+    let text
+    if (url.endsWith(".gz") && typeof DecompressionStream === "function") {
+      const ds = new DecompressionStream("gzip")
+      text = await new Response(res.body.pipeThrough(ds)).text()
+    } else {
+      text = await res.text()
+    }
+    if (gen !== switchGen) return
+    replayRecords = text.trim().split("\n").filter(Boolean).map((line) => normalizeReplayRecord(JSON.parse(line))).filter(Boolean)
+    window.__mtrReplay = {
+      count: replayRecords.length,
+      step: (idx) => applyReplayStep(idx),
+      runTo: (idx) => {
+        edgeTracker?.clear()
+        tracker?.clear()
+        state.measured = {}
+        state.racActive = false
+        layout = computeLineLayout(lineConfig, model, { racActive: false })
+        populateStationJump()
+        buildDiagram()
+        const end = Math.max(0, Math.min(replayRecords.length - 1, idx))
+        for (let i = 0; i <= end; i += 1) applyReplayStep(i)
+        return window.__mtrReplay.state()
+      },
+      state: () => ({
+        line: currentLine,
+        racActive: state.racActive,
+        blackout: state.blackout,
+        blackoutCount: state.blackoutCount,
+        nonOptionalCount: state.nonOptionalCount,
+        runs: state.runs.length,
+        rowCount: els.svg.querySelectorAll(".dg-row").length,
+        alert: els.alert.textContent,
+      }),
+    }
+    if (replayRecords.length > 0) applyReplayStep(0)
+  } catch (error) {
+    if (gen !== switchGen) return
+    console.warn("replay failed", error)
+    state.crashed = true
+    setStatus("error")
+    render()
+  }
+}
+
+/* ---------------------------------------------------------------- trains */
+
 function placeTrains(snapshot, now) {
   const rawObs = snapshot.observations ?? []
   const readings = []
   for (const o of rawObs) {
-    const ks = model.km(o.station)
-    const kd = model.km(o.dest)
-    if (ks == null || kd == null || ks === kd) continue
-    readings.push({ station: o.station, dir: kd > ks ? "DOWN" : "UP", dueAt: o.dueAt, ttnt: o.ttnt })
+    const dir = o.dir || model.dirOf?.(o.station, o.dest)
+    if (dir !== "UP" && dir !== "DOWN") continue
+    if (o.station === o.dest) continue
+    readings.push({ station: o.station, dir, dueAt: o.dueAt, ttnt: o.ttnt })
   }
   const fresh = measuredHeadways(readings)
   for (const dir of ["UP", "DOWN"]) {
     state.measured[dir] = smoothHeadway(state.measured[dir], fresh[dir])
   }
 
-  // Tighten chaining tolerance dynamically from live headway so adjacent
-  // peak-hour trains (~2.7 min apart) are never glued together.
   const hw = lineHeadway()
   setChainToleranceMs(hw ? Math.min(65_000, Math.max(45_000, hw * 420)) : 65_000)
 
@@ -449,10 +784,9 @@ function placeTrains(snapshot, now) {
     pickId: state.pickId,
   }, now)
 
-  // The model learns per-direction corrections from the chains.
-  if (fallback.length) {
+  if (fallback.length && !state.replayMode) {
     model.learn(fallback)
-    writePref(LEARN_KEY, JSON.stringify(model.exportLearned()))
+    writePref(learnKeyFor(currentLine), JSON.stringify(model.exportLearned()))
   }
   state.owners = ownReadings(snapshot.boards ?? [], tracker.runs, now)
 }
@@ -461,7 +795,7 @@ function placeTrains(snapshot, now) {
 
 function setStatus(kind) {
   state.status = kind
-  els.pulse.dataset.state = kind === "ok" ? "live" : kind === "stale" ? "loading" : kind === "notice" ? "error" : kind
+  els.pulse.dataset.state = kind === "ok" ? "live" : kind === "stale" ? "loading" : (kind === "notice" || kind === "blackout") ? "error" : kind
 }
 
 function buildCommitMarkup() {
@@ -471,14 +805,20 @@ function buildCommitMarkup() {
 
 function applyStrings() {
   const s = t()
-  els.title.textContent = s.title
-  els.sub.textContent = s.sub
-  // The legend keeps only the two column headers. The dotted-ring and
-  // tap-the-train texts are gone: a picked train now carries its own 短程車
-  // tag, and the pick hint lives in each chip's aria-label.
+  const tcName = lineConfig?.meta?.tc ?? "屯馬綫"
+  const enName = lineConfig?.meta?.en ?? "Tuen Ma Line"
+  const totalSt = network?.stationCount ?? order.length ?? 27
+  els.title.textContent = currentLine === "TML" ? s.title : s.lineTitle(tcName)
+  els.sub.textContent = currentLine === "TML" ? s.sub : s.lineSub(enName)
+  document.title = `${els.title.textContent} · ${enName} Live`
+  els.svg.setAttribute("aria-label", s.lineSvgLabel(tcName, totalSt))
+  const upText = dirLabel("UP")
+  const dnText = dirLabel("DOWN")
+  const colLabel = (text) => ([...text].length > 6 ? text.replace(/^往/u, "") : text)
   els.colLegend.innerHTML =
     `<span class="lg-tracks"><i class="tri up" aria-hidden="true"></i><i class="tri down" aria-hidden="true"></i></span>` +
-    `<span class="lg-col up" title="${s.toTum}">${s.colUp}</span><span class="lg-col down" title="${s.toWks}">${s.colDown}</span>`
+    `<span class="lg-col up" title="${escapeHtml(upText)}">${escapeHtml(colLabel(upText))}</span>` +
+    `<span class="lg-col down" title="${escapeHtml(dnText)}">${escapeHtml(colLabel(dnText))}</span>`
   els.foot.innerHTML =
     `<p>${s.source}</p>` +
     `<p>${s.osmCredit} · <a href="${s.osmLicenseUrl}" target="_blank" rel="noopener">${s.osmLicense}</a>` +
@@ -490,21 +830,16 @@ function applyStrings() {
   paintClock()
 }
 
-// Why the last pass got nothing, for the "can't reach" line.
 function failureReason(s) {
   if (state.crashed) return s.feedWhy.app
   const why = feed?.problem
   return why ? (s.feedWhy[why] ?? why) : ""
 }
 
-// Day of week of the Hong Kong calendar day (UTC+8, no daylight saving).
 function hkWeekday(ms) {
   return new Date(ms + 8 * 3_600_000).getUTCDay()
 }
 
-// The line's headway now, in seconds: the mean of the two directions'
-// measured headways, or the active busy direction during directional ramp-up
-// (e.g. 06:30-07:00 when DOWN is already running 3 min while UP is still 6 min).
 function lineHeadway() {
   const values = [state.measured?.UP, state.measured?.DOWN].filter((v) => Number.isFinite(v) && v > 0).sort((a, b) => a - b)
   if (!values.length) return null
@@ -515,21 +850,23 @@ function lineHeadway() {
 
 function paintClock() {
   const s = t()
-  const now = Date.now()
+  const now = viewNow()
   els.clock.querySelector("b").textContent = new Date(now).toLocaleTimeString("en-GB", { timeZone: "Asia/Hong_Kong", hour12: false })
   let up = 0
   let down = 0
   for (const run of state.runs) run.dir === "UP" ? (up += 1) : (down += 1)
-  const counts = state.data ? [s.trainsDir(up, down), s.stations(state.stationCount)] : []
+  const totalSt = network?.stationCount ?? 27
+  const counts = state.data ? [s.trainsDir(up, down), s.stations(state.stationCount, totalSt)] : []
   const age = Math.max(0, Math.round((now - state.loadedAtMs) / 1000))
   const retryIn = Math.max(0, Math.ceil(((state.nextRefreshAt ?? now) - now) / 1000))
   const offline = typeof navigator !== "undefined" && navigator.onLine === false
-  // Turn "updated Ns ago" into the stale warning as soon as it is, not at the next refresh.
-  if (state.status === "ok" && age * 1000 > STALE_AFTER_MS) setStatus("stale")
+  if (!state.replayMode && state.status === "ok" && age * 1000 > STALE_AFTER_MS) setStatus("stale")
   els.statusText.textContent = state.status === "loading"
-      ? s.loading
-      : state.status === "notice"
-        ? s.mtrPaused(retryIn)
+    ? s.loading
+    : state.status === "notice"
+      ? s.mtrPaused(retryIn)
+      : state.status === "blackout"
+        ? s.blackoutBanner
         : state.status === "error"
           ? (offline ? s.offline : s.feedDown(retryIn, failureReason(s)))
           : state.status === "stale"
@@ -537,15 +874,9 @@ function paintClock() {
             : s.updated(age)
   els.statusCounts.textContent = counts.join(" · ")
   paintPeriod(now, s)
-  // Today's date plus the Observatory's public weather (assets/weather.js).
-  // Cheap string work on the clock's 250 ms beat; the fetch runs on its own
-  // 20-minute timer inside the module and never touches this loop.
-  weather?.paint(now)
+  weather?.paint(Date.now())
 }
 
-// The header line: "星期X · 繁忙/非繁忙 · 班距約 N 分". The headway is measured
-// live from the open feed; busy means 4 minutes or less. Nothing is shown
-// until the first snapshot has arrived.
 function paintPeriod(now, s) {
   let text = ""
   let peak = false
@@ -577,106 +908,100 @@ function make(tag, attrs = {}, text) {
   return node
 }
 
-function layoutStations() {
-  stationY = new Map()
-  let y = PAD_TOP
-  order.forEach((code, index) => {
-    if (index > 0) {
-      const gapKm = model.km(code) - model.km(order[index - 1])
-      y += Math.max(MIN_GAP, gapKm * PX_PER_KM)
-    }
-    stationY.set(code, y)
-  })
-  return y
-}
-
-// Display y for a kilometre on the line: linear inside each hop.
-function yForKm(km) {
-  let i = 0
-  while (i < order.length - 2 && model.km(order[i + 1]) < km) i += 1
-  const a = order[i]
-  const b = order[i + 1]
-  const ka = model.km(a)
-  const kb = model.km(b)
-  const f = kb === ka ? 0 : Math.min(1, Math.max(0, (km - ka) / (kb - ka)))
-  return stationY.get(a) + (stationY.get(b) - stationY.get(a)) * f
-}
-
-// Each capsule is painted with its own station colour, lightness-adjusted per
-// theme so the fill still clears 3:1 against the page (assets/station-colors.js
-// carries the published values and the reason the floor is needed). Called
-// after the rows are built and again when the system flips theme, since the
-// adjustment depends on the page background rather than on layout.
 function applyStationColors() {
   const dark = effectiveTheme() === "dark"
+  const fallbackBg = lineConfig?.meta?.color ?? "#9a3b26"
   for (const group of els.svg.querySelectorAll(".dg-row")) {
     const color = STATION_COLORS[group.dataset.code]
-    if (color) group.style.setProperty("--sc", capsuleColor(color.bg, dark))
+    group.style.setProperty("--sc", capsuleColor(color ? color.bg : fallbackBg, dark))
   }
 }
 
+function tunnelName(a, b) {
+  for (const tun of lineConfig?.tunnels ?? []) {
+    if ((tun.from === a && tun.to === b) || (tun.from === b && tun.to === a)) return tun.name
+  }
+  return ""
+}
+
 function buildDiagram() {
+  if (!model || !network || !layout) return
   const measured = els.svg.getBoundingClientRect().width
-  // A hidden pane measures 0; rebuilding then would bake in the fallback width.
   if (measured === 0) return
   const s = t()
   const width = Math.max(300, Math.round(measured))
-  const lastY = layoutStations()
-  const height = lastY + PAD_BOTTOM
+  stationY = layout.stationY
+  const height = layout.height
   els.svg.setAttribute("viewBox", `0 0 ${width} ${height}`)
   els.svg.setAttribute("height", String(height))
   els.svg.replaceChildren()
   shortTags = new Map()
 
-  const firstY = stationY.get(order[0])
   const dnColX = width - 4 - COL_W
   const upColX = dnColX - COL_GAP - COL_W
 
   const defs = make("defs")
-  // User-space region: a vertical line has a zero-width bounding box, so the
-  // default percentage region would clip its glow to nothing.
   const filter = make("filter", { id: "dg-glow", filterUnits: "userSpaceOnUse", x: -60, y: -60, width: width + 120, height: height + 120 })
   filter.append(make("feGaussianBlur", { stdDeviation: 4 }))
   defs.append(filter)
   els.svg.append(defs)
 
   const base = make("g")
-  // Column panels behind the countdowns.
   base.append(
     make("rect", { x: upColX, y: 6, width: COL_W, height: height - 12, rx: 8, class: "dg-col up" }),
     make("rect", { x: dnColX, y: 6, width: COL_W, height: height - 12, rx: 8, class: "dg-col down" }),
   )
 
-  // Hop annotations: rough distance, tunnel name on the long one.
-  for (let i = 0; i < order.length - 1; i += 1) {
-    const a = order[i]
-    const b = order[i + 1]
-    const hop = model.hop(a, b)
-    const mid = (stationY.get(a) + stationY.get(b)) / 2
-    base.append(make("text", { x: NAME_X, y: mid, class: "dg-hop" }, s.hopLabel(hop.km)))
-    if (a === TUNNEL.from && b === TUNNEL.to) {
-      base.append(make("text", { x: NAME_X, y: mid + 16, class: "dg-tunnel-label" }, TUNNEL.name))
+  // Hop distance and tunnel annotations.
+  for (const edge of layout.edges) {
+    if (edge.isBranch) continue
+    const y0 = stationY.get(edge.from)
+    const y1 = stationY.get(edge.to)
+    if (y0 == null || y1 == null) continue
+    const crossedBranch = layout.rows.find((r) => r.isBranch && r.y > y0 && r.y < y1)
+    const mid = crossedBranch ? (crossedBranch.y + y1) / 2 : (y0 + y1) / 2
+    const labelX = crossedBranch || layout.besideSet.has(edge.from) || layout.besideSet.has(edge.to) ? 126 : 84
+    if (Math.abs(y1 - y0) >= 48 && !(layout.parallelSet.size > 0 && layout.besideSet.has(edge.to))) {
+      base.append(make("text", { x: labelX, y: mid, class: "dg-hop" }, s.hopLabel(edge.km)))
+      const tName = tunnelName(edge.from, edge.to)
+      if (tName) base.append(make("text", { x: labelX, y: mid + 15, class: "dg-tunnel-label" }, tName))
+    } else if (tunnelName(edge.from, edge.to)) {
+      base.append(make("text", { x: labelX, y: mid, class: "dg-tunnel-label" }, tunnelName(edge.from, edge.to)))
     }
   }
 
-  // Two tracks, casing under colour. Plain coloured tracks; only the trains glow.
-  for (const [x, dir] of [[TRACK_UP_X, "up"], [TRACK_DN_X, "down"]]) {
-    base.append(
-      make("line", { x1: x, y1: firstY, x2: x, y2: lastY, class: "dg-track-casing" }),
-      make("line", { x1: x, y1: firstY, x2: x, y2: lastY, class: `dg-track ${dir}` }),
-    )
+  // Track casings and coloured tracks (straight + curved Bezier branches/parallel).
+  for (const dir of ["up", "down"]) {
+    const dirKey = dir === "up" ? "UP" : "DOWN"
+    for (const edge of layout.edges) {
+      const d = edge.paths[dirKey]
+      base.append(
+        make("path", { d, class: "dg-track-casing" }),
+        make("path", { d, class: `dg-track ${dir}` }),
+      )
+    }
   }
-  // Direction chevrons along each track, a few per screen.
-  for (let y = firstY + 40; y < lastY - 20; y += 180) {
-    base.append(
-      make("path", { d: `M${TRACK_UP_X - 4} ${y + 3} L${TRACK_UP_X} ${y - 2} L${TRACK_UP_X + 4} ${y + 3}`, class: "dg-chev" }),
-      make("path", { d: `M${TRACK_DN_X - 4} ${y - 3} L${TRACK_DN_X} ${y + 2} L${TRACK_DN_X + 4} ${y - 3}`, class: "dg-chev" }),
-    )
+
+  // Direction chevrons along vertical trunk segments.
+  for (const edge of layout.edges) {
+    if (edge.kind !== "trunk") continue
+    const y0 = stationY.get(edge.from)
+    const y1 = stationY.get(edge.to)
+    const dy = y1 - y0
+    if (dy < 80) continue
+    const steps = Math.max(1, Math.floor(dy / 180))
+    for (let k = 1; k <= steps; k += 1) {
+      const cy = y0 + (dy * k) / (steps + 1)
+      base.append(
+        make("path", { d: `M${TRACK_UP_X - 4} ${cy + 3} L${TRACK_UP_X} ${cy - 2} L${TRACK_UP_X + 4} ${cy + 3}`, class: "dg-chev" }),
+        make("path", { d: `M${TRACK_DN_X - 4} ${cy - 3} L${TRACK_DN_X} ${cy + 2} L${TRACK_DN_X + 4} ${cy - 3}`, class: "dg-chev" }),
+      )
+    }
   }
 
   const rows = make("g")
-  for (const code of order) {
-    const y = stationY.get(code)
+  for (const row of layout.rows) {
+    const { code, y, capsuleX, capsuleW, nameX, hasParallelBeside } = row
     const group = make("g", {
       class: "dg-row",
       "data-code": code,
@@ -685,39 +1010,59 @@ function buildDiagram() {
       "aria-label": s.cardRowLabel(network.name(code, LANG), network.name(code, "en")),
     })
     group.append(make("rect", { x: 0, y: y - 22, width, height: 44, rx: 8, class: "dg-row-bg" }))
-    // Station: one capsule across both tracks, like a platform.
-    group.append(make("rect", { x: TRACK_UP_X - 9, y: y - 7, width: TRACK_DN_X - TRACK_UP_X + 18, height: 14, rx: 7, class: "dg-station" }))
+    if (hasParallelBeside) {
+      group.append(make("line", { x1: capsuleX + capsuleW + 2, y1: y, x2: nameX - 6, y2: y, class: "dg-branch-guide" }))
+    }
+    group.append(make("rect", { x: capsuleX, y: y - 7, width: capsuleW, height: 14, rx: 7, class: "dg-station" }))
+
     const primary = network.name(code, LANG)
     const secondary = network.name(code, "en")
     group.append(
-      make("text", { x: NAME_X, y: y - 5, class: "dg-name" }, primary),
-      make("text", { x: NAME_X, y: y + 11, class: "dg-name-2" }, secondary),
+      make("text", { x: nameX, y: y - 5, class: "dg-name" }, primary),
+      make("text", { x: nameX, y: y + 11, class: "dg-name-2" }, secondary),
     )
-    // Interchange tags sit beside the Chinese name, with contrast-checked ink.
-    let tagCursor = NAME_X + approxWidth(primary, 15.5) + 6
+
+    let tagCursor = nameX + approxWidth(primary, 15.2) + 5
     const tagY = y - 5
-    ;(INTERCHANGE[code] ?? []).forEach(([line, color]) => {
-      const label = DIAGRAM_LINE_SHORT[line] ?? line
-      const pillW = [...label].length <= 2 ? 28 : 38
+    const maxTagX = upColX - 6
+
+    // Single-platform terminus badge (KTL WHA, TKL POA, DRL SUN/DIS).
+    if (lineConfig?.termini?.[code]?.platforms === 1) {
+      const pLabel = s.singlePlatform
+      const pw = 34
+      if (tagCursor + pw <= maxTagX) {
+        group.append(
+          make("rect", { x: tagCursor, y: tagY - 7, width: pw, height: 14, rx: 4, class: "dg-plat-badge" }),
+          make("text", { x: tagCursor + pw / 2, y: tagY + 0.5, class: "dg-plat-badge-text" }, pLabel),
+        )
+        tagCursor += pw + 4
+      }
+    }
+
+    // Interchange tags beside the Chinese name (compact 2-char labels when 2+ tags).
+    const xfers = interchangesFor(code, currentLine)
+    const useCompact = xfers.length >= 2 || row.isBranch || row.hasParallelBeside
+    for (const [line, color] of xfers) {
+      const label = (useCompact ? LINE_COMPACT[line] : LINE_SHORT[line]) ?? line
+      const pillW = [...label].length <= 2 ? 26 : [...label].length === 3 ? 34 : 40
+      if (tagCursor + pillW > maxTagX) break
       const tagInk = contrastRatio(color, "#ffffff") >= 4.5 ? "#ffffff" : "#16202c"
       group.append(
         make("rect", { x: tagCursor, y: tagY - 7.5, width: pillW, height: 15, rx: 4, fill: color, class: "dg-xfer" }),
         make("text", { x: tagCursor + pillW / 2, y: tagY + 0.5, fill: tagInk, class: "dg-xfer-text" }, label),
       )
-      tagCursor += pillW + 4
-    })
-    // Subtle dotted leader linking the station name to its countdown cells.
-    const guideStart = Math.max(tagCursor + 6, NAME_X + Math.min(115, secondary.length * 6.2) + 8)
+      tagCursor += pillW + 3
+    }
+
+    const guideStart = Math.max(tagCursor + 6, nameX + Math.min(110, secondary.length * 6.0) + 8)
     const guideEnd = upColX - 8
-    if (guideEnd - guideStart >= 18) {
+    if (guideEnd - guideStart >= 16) {
       group.append(make("line", { x1: guideStart, y1: y, x2: guideEnd, y2: y, class: "dg-row-guide" }))
     }
+
     group.append(
       make("text", { x: upColX + COL_W / 2, y: y + 1, class: "dg-ttnt" }),
       make("text", { x: dnColX + COL_W / 2, y: y + 1, class: "dg-ttnt" }),
-      // 短程車 sits under the last arrival of a train that stops here. At 10 px
-      // centred on y + 15 the tag ends near y + 20, inside this row's 44 px
-      // band; the next row's background starts at y + 40, so nothing collides.
       make("text", { x: upColX + COL_W / 2, y: y + 15, class: "dg-short-tag" }),
       make("text", { x: dnColX + COL_W / 2, y: y + 15, class: "dg-short-tag" }),
     )
@@ -726,13 +1071,14 @@ function buildDiagram() {
   }
 
   els.svg.append(base, rows, make("g", { id: "train-layer" }))
-  // Long English names would run into the countdown columns: shrink to fit.
-  const room = upColX - 8 - NAME_X
+  // Shrink long names or hop labels against each element's own x coordinate.
   for (const node of els.svg.querySelectorAll(".dg-name, .dg-name-2, .dg-hop, .dg-tunnel-label")) {
+    const startX = Number(node.getAttribute("x") ?? 84)
+    const room = Math.max(24, upColX - 8 - startX)
     const textWidth = node.getComputedTextLength()
     if (textWidth > room) {
       const size = parseFloat(getComputedStyle(node).fontSize)
-      node.style.fontSize = `${Math.max(9, Math.floor(size * (room / textWidth) * 10) / 10)}px`
+      node.style.fontSize = `${Math.max(8.5, Math.floor(size * (room / textWidth) * 10) / 10)}px`
       if (node.getComputedTextLength() > room) node.setAttribute("textLength", String(room))
       if (node.getComputedTextLength() > room) node.setAttribute("lengthAdjust", "spacingAndGlyphs")
     }
@@ -741,20 +1087,13 @@ function buildDiagram() {
   applyStationColors()
   syncOpenRow(card?.code() ?? null)
   render()
+  syncTrains()
 }
 
 function approxWidth(text, perChar) {
   return [...text].length * perChar
 }
 
-// A 0-minute reading ("now") only says the train is due; the board is read every
-// ~20 s and kept up to 3 min when a read fails, so it can outlive the train.
-// Drop it once the train has left, by the same clock the estimator uses: an
-// arrival reading leaves after the stop (ARRIVAL_STOP_MS, as
-// lib/mtr-estimate.js), a published departure leaves at its time. A read
-// younger than FRESH_READ_MS is MTR saying the train is still there (a long
-// dwell at a busy station keeps its board at 0 past the due clock), so it
-// always stays.
 const ARRIVAL_STOP_MS = 30_000
 const FRESH_READ_MS = 30_000
 function hasLeft(train, now, readAt) {
@@ -763,21 +1102,12 @@ function hasLeft(train, now, readAt) {
   return now > train.dueAt + (train.timeType === "D" || train.source === "+" ? 0 : ARRIVAL_STOP_MS)
 }
 
-// A reading's minutes are those of the moment it was read. Age them to now from
-// the due clock (never upwards), so a board kept after a failed read counts
-// down instead of freezing, and reaches "now" and then leaves on time.
 function agedTrain(train, now) {
   if (!(train.ttnt > 0) || !Number.isFinite(train.dueAt)) return train
   const left = Math.max(0, Math.ceil((train.dueAt - now) / 60_000))
   return left < train.ttnt ? { ...train, ttnt: left } : train
 }
 
-// A "now" reading also goes as soon as the dot of the train it belongs to
-// starts to pull out of the platform, even from a fresh read: MTR keeps a
-// departed train at 0 until its board refreshes, and each board is read
-// every ~20 s, so the board trails the departure by up to a minute. The dot
-// decides, whatever the board's lag. Readings no drawn train claims fall
-// back to hasLeft's clock.
 const LEAVE_KM = 0.005
 function dotLeft(raw, train, station) {
   if (train.ttnt > 0) return false
@@ -785,28 +1115,31 @@ function dotLeft(raw, train, station) {
   const run = id ? state.runs.find((item) => item.id === id) : null
   if (!run || !Number.isFinite(run.km)) return false
   const at = model.km(station)
-  return run.dir === "DOWN" ? run.km > at + LEAVE_KM : run.km < at - LEAVE_KM
+  if (at == null) return false
+  const sign = model.dirSign ? model.dirSign(run.dir) : (run.dir === "DOWN" ? 1 : -1)
+  return sign > 0 ? run.km > at + LEAVE_KM : run.km < at - LEAVE_KM
 }
 
-function boardTrains(board, dir, now = Date.now()) {
-  return (board?.trains ?? [])
+function boardTrains(board, dir, now = viewNow()) {
+  if (!board) return []
+  return (board.trains ?? [])
     .map((raw) => [raw, agedTrain(raw, now)])
-    .filter(([raw, train]) => !hasLeft(train, now, board?.observedAt) && !dotLeft(raw, train, board.station) && (dir === "DOWN" ? model.km(train.dest) > model.km(board.station) : model.km(train.dest) < model.km(board.station)))
+    .filter(([raw, train]) => {
+      if (hasLeft(train, now, board.observedAt) || dotLeft(raw, train, board.station)) return false
+      if (train.dest === board.station) return false
+      if (train.dir === "UP" || train.dir === "DOWN") return train.dir === dir
+      return model.dirOf ? model.dirOf(board.station, train.dest) === dir : (dir === "DOWN" ? model.km(train.dest) > model.km(board.station) : model.km(train.dest) < model.km(board.station))
+    })
     .map(([, train]) => train)
 }
 
 /* ------------------------------------------------------- one train picked */
 
-// The tapped run, by tracker id. Ids survive a poll (lib/tml-motion.js matches
-// by direction, destination and distance), so the choice keeps following the
-// same train; it is dropped only when that train leaves service.
 function pickedRun() {
   if (!state.pickId) return null
   return state.runs.find((run) => run.id === state.pickId) ?? null
 }
 
-// Everything buildSchedule reads is already in hand: the model, this pass's
-// board readings (for the far platform), and the measured headways.
 function schedContext(now) {
   return {
     model,
@@ -820,21 +1153,16 @@ function schedContext(now) {
   }
 }
 
-// Write one cell only when its text actually changed: render() runs every
-// second, and rewriting identical text makes the numbers flicker.
 function paintCell(node, text, tone) {
   if (node.textContent !== text) node.textContent = text
   if (node.dataset.tone !== tone) node.dataset.tone = tone
 }
 
-// code -> { at, kind, tilde } for the two columns a picked train paints.
 function pickRows(run, sched) {
   const own = new Map()
   const next = new Map()
   for (const row of sched.leg) own.set(row.code, row)
   for (const row of sched.return ?? []) next.set(row.code, row)
-  // A return-leg station the outward leg also serves belongs to the outward
-  // leg in the train's own column; only the other column carries the "~".
   if (run.dir === "DOWN") return [next, own]
   return [own, next]
 }
@@ -842,7 +1170,6 @@ function pickRows(run, sched) {
 function renderPickBar(run, sched, now) {
   const s = t()
   if (!run) {
-    // The train left service: say so for a moment instead of vanishing silently.
     if (state.pickGoneAt && now - state.pickGoneAt < PICK_GONE_MS) {
       els.pickBar.innerHTML = `<span class="pk-gone">${escapeHtml(s.pickGone)}</span>`
       els.pickBar.hidden = false
@@ -865,8 +1192,6 @@ function renderPickBar(run, sched, now) {
     `<span class="pk-src" data-src="${sched.return ? sched.returnSource : "none"}" title="${escapeHtml(s.tildeNote)}">${escapeHtml(src)}</span>`,
     `<button type="button" class="btn pk-exit">${escapeHtml(s.pickExit)}</button>`,
   ]
-  // Middot separators between the text segments only: selecting the bar and
-  // copying gives "方向 · 去處 · 位置" instead of the words running together.
   const sep = '<span class="pk-sep" aria-hidden="true">·</span>'
   const html = `${parts.slice(0, 5).join(sep)}${parts[5]}`
   if (els.pickBar.dataset.html !== html) {
@@ -877,12 +1202,11 @@ function renderPickBar(run, sched, now) {
   els.pickBar.setAttribute("aria-live", "polite")
 }
 
-// Escape from a selection, or report the train that just left.
 function clearPick(gone) {
   if (!state.pickId) return
   state.pickId = null
   tracker?.setPickId(null)
-  if (gone) state.pickGoneAt = Date.now()
+  if (gone) state.pickGoneAt = viewNow()
   render()
 }
 
@@ -893,20 +1217,19 @@ function setPick(id) {
   render()
 }
 
+function isDirectionTerminus(code, dir) {
+  return lineConfig?.termini?.[code]?.inDir === dir
+}
+
 function render() {
   if (!network || !model) return
   const s = t()
-  const now = Date.now()
+  const now = viewNow()
   const boards = boardsByStation()
-  // A selection lost because the train left service is reported briefly, then
-  // the header returns to the line view on its own.
   const run = pickedRun()
   if (state.pickId && !run) clearPick(true)
   const sched = run ? buildSchedule(run, schedContext(now)) : null
   const [upRows, dnRows] = run ? pickRows(run, sched) : [null, null]
-  // A picked train that stops short gets 短程車 under its last real arrival.
-  // The default view never needs the tag: a short trip is not listed on its
-  // own board at its terminus, so elsewhere these nodes simply stay empty.
   let shortCode = ""
   if (run && sched && isShortTrip(run)) {
     for (let i = sched.leg.length - 1; i >= 0; i -= 1) {
@@ -917,8 +1240,6 @@ function render() {
     }
   }
   renderPickBar(run ?? null, sched, now)
-  // The diagram carries the selection state so one attribute dims everything
-  // that is not the chosen train, and tints the return leg by its confidence.
   els.svg.dataset.pick = run ? "1" : "0"
   els.svg.dataset.src = sched?.returnSource ?? ""
   paintPickState()
@@ -930,12 +1251,8 @@ function render() {
     const [upNode, dnNode] = group.querySelectorAll(".dg-ttnt")
     const [tagUp, tagDn] = shortTags.get(code) ?? []
     const board = boards.get(code)
-    // A board message is advisory: only real disruption wording becomes a
-    // service alert, so a "normal service" reassurance is not shown as one.
     if (board?.message && hasServiceNotice(board.message)) notices.add(board.message)
     if (run) {
-      // Both columns show this one train: its own clock times down its line,
-      // and after the turn, "~HH:MM" in the opposite column.
       for (const [node, rows] of [[upNode, upRows], [dnNode, dnRows]]) {
         const row = rows?.get(code)
         if (!row || !Number.isFinite(row.at)) {
@@ -955,36 +1272,40 @@ function render() {
       }
       continue
     }
-    if (tagUp?.textContent || tagDn?.textContent) {
-      tagUp.textContent = ""
-      tagDn.textContent = ""
-    }
-    for (const [node, dir, terminus] of [[upNode, "UP", code === "TUM"], [dnNode, "DOWN", code === "WKS"]]) {
-      if (terminus) {
+    for (const [node, tagNode, dir] of [[upNode, tagUp, "UP"], [dnNode, tagDn, "DOWN"]]) {
+      if (isDirectionTerminus(code, dir)) {
         node.textContent = s.terminus
         node.dataset.tone = "none"
+        if (tagNode?.textContent) tagNode.textContent = ""
         continue
       }
-      const list = boardTrains(board, dir)
-      // Nearest first. The feed's row order is not guaranteed, so "the next
-      // two" has to be picked by clock; `list` itself is left alone because
-      // the headway maths and the picked-train rows read the raw readings.
+      const list = boardTrains(board, dir, now)
       const ordered = sortByDue(list)
       for (const train of ordered) if (train.delay === true) delayed += 1
       const shown = ordered.slice(0, MAX_TTNT).map((train) => (train.ttnt <= 0 ? s.due : String(train.ttnt)))
       node.textContent = shown.length ? shown.join("\u2002") : "—"
       const first = ordered[0]
       node.dataset.tone = !first ? "none" : first.ttnt <= 0 ? "now" : first.ttnt <= 3 ? "soon" : "far"
+      if (tagNode) {
+        let subTag = ""
+        if (first?.plat && first.plat.includes("/")) {
+          subTag = s.platTag(first.plat)
+        } else if (first?.dest && first.dest !== (lineConfig?.directions?.[dir]?.primaryDest ?? "")) {
+          subTag = `往${network.name(first.dest, LANG)}`
+        }
+        if (tagNode.textContent !== subTag) tagNode.textContent = subTag
+      }
     }
   }
 
-  // The open station card follows the same board the diagram paints.
   if (card?.isOpen()) card.update(cardPayload(card.code()))
 
-  const posted = feed?.notice
+  const posted = state.replayMode ? replayNotice : feed?.notice
   if (posted) {
     const more = posted.url ? ` <a href="${escapeHtml(posted.url)}" target="_blank" rel="noopener">${s.noticeMore}</a>` : ""
     showAlert(`<b>${s.mtrNotice}</b> ${escapeHtml(posted.message || s.mtrNoticeNone)}${more}`)
+  } else if (state.blackout) {
+    showAlert(`<b>${s.blackoutBanner}</b>`)
   } else if (notices.size > 0) {
     showAlert(`<b>${s.notice}</b> ${[...notices].map(escapeHtml).join(" · ")}`)
   } else if (delayed > 0) {
@@ -995,8 +1316,6 @@ function render() {
   paintClock()
 }
 
-// The banner repaints every second; rewrite it only when it changes, so a
-// tap on its link is not lost to a replaced node.
 let alertHtml = null
 function showAlert(html) {
   if (html === alertHtml) return
@@ -1008,7 +1327,7 @@ function showAlert(html) {
 /* ------------------------------------------------------------- animation */
 
 function isShortTrip(run) {
-  return run.dest !== "TUM" && run.dest !== "WKS"
+  return model?.isTerminus ? !model.isTerminus(run.dest) : (run.dest !== "TUM" && run.dest !== "WKS")
 }
 
 function positionText(run) {
@@ -1021,63 +1340,126 @@ function positionText(run) {
   return s.arrived(name(pos.from))
 }
 
+function trainRawPoint(run) {
+  const dir = run.dir
+  const p = run.pos ?? {}
+  if (p.phase === "run" && p.from && p.to && p.from !== p.to) {
+    const kA = model.km(p.from)
+    const kB = model.km(p.to)
+    if (kA != null && kB != null && kB !== kA) {
+      const sign = kB > kA ? 1 : -1
+      const f = Math.min(1, Math.max(0, ((run.km - kA) * sign) / Math.abs(kB - kA)))
+      return { ...layout.edgePoint(p.from, p.to, dir, f), branch: layout.isBranchEdge(p.from, p.to) }
+    }
+  }
+  const st = p.from ?? p.to
+  const y = layout.stationY.get(st) ?? PAD_TOP
+  const x = layout.stationTrackX.get(st)?.[dir] ?? (dir === "UP" ? TRACK_UP_X : TRACK_DN_X)
+  return { x, y, branch: layout.branchSet.has(st) }
+}
+
 function syncTrains() {
   const layer = els.svg.querySelector("#train-layer")
-  if (!layer || stationY.size === 0) return
+  if (!layer || !layout || stationY.size === 0) return
   const seen = new Set()
+  const topY = layout.rows[0]?.y ?? PAD_TOP
+  const botY = layout.rows.at(-1)?.y ?? (layout.height - PAD_BOTTOM)
+  const maxY = botY + 8
+  const phaseRank = (it) => (it.run.pos.phase === "run" ? 0 : 1)
 
-  // Trains bunch outside busy stations; nudge them along their own track so
-  // every chip stays readable and on the line it belongs to.
   for (const dir of ["UP", "DOWN"]) {
-    const items = state.runs
-      .filter((run) => run.dir === dir)
-      .map((run) => ({ run, y: yForKm(run.km) }))
-      .sort((a, b) => a.y - b.y)
-    for (let i = 0; i < items.length; i += 1) {
-      const it = items[i]
-      if (i > 0 && it.y - items[i - 1].y < TRAIN_SPACING) it.y = items[i - 1].y + TRAIN_SPACING
-      // A chip may cover a station capsule only when it is that station's train.
-      // At line scale a stand-off of a few hundred metres is narrower than the
-      // drawn platform pill, so an approaching or just-departed marker slides to
-      // the outside edge of the band it is standing on top of, on the side it
-      // actually is on, without breaking the chip spacing above.
-      const p = it.run.pos
-      for (const [code, sy] of stationY) {
-        if ((p.phase === "dwell" || p.phase === "wait") && (code === p.from || code === p.to)) continue
-        if (it.y <= sy && it.y > sy - CHIP_CLEAR) {
-          const floor = i > 0 ? items[i - 1].y + TRAIN_SPACING : -Infinity
-          it.y = Math.max(sy - CHIP_CLEAR, floor)
-        } else if (it.y > sy && it.y < sy + CHIP_CLEAR) {
-          it.y = sy + CHIP_CLEAR
+    const grouped = { trunk: [], branch: [] }
+    for (const run of state.runs) {
+      if (run.dir !== dir) continue
+      const pt = trainRawPoint(run)
+      const laneKey = pt.branch ? "branch" : "trunk"
+      grouped[laneKey].push({ run, x: pt.x, y: pt.y, laneKey })
+    }
+    for (const laneKey of ["trunk", "branch"]) {
+      const items = grouped[laneKey].sort((a, b) => {
+        if (Math.abs(a.y - b.y) > 0.5) return a.y - b.y
+        return dir === "UP" ? phaseRank(a) - phaseRank(b) : phaseRank(b) - phaseRank(a)
+      })
+      const capsules = layout.rows.filter((row) => {
+        if (laneKey === "trunk") return !row.isBranch
+        return row.isBranch || layout.edges.some((e) => e.isBranch && (e.from === row.code || e.to === row.code))
+      })
+      for (let i = 0; i < items.length; i += 1) {
+        const it = items[i]
+        if (i > 0 && it.y - items[i - 1].y < TRAIN_SPACING) it.y = items[i - 1].y + TRAIN_SPACING
+        const p = it.run.pos
+        const isOwnStop = (code) => (p.phase === "dwell" || p.phase === "wait" || p.phase === "arrived") && (code === p.from || code === p.to)
+        for (const row of capsules) {
+          if (isOwnStop(row.code)) continue
+          const sy = row.y
+          if (sy <= topY + 1) {
+            if (it.y < sy + CHIP_CLEAR) it.y = sy + CHIP_CLEAR
+          } else if (sy >= botY - 1) {
+            if (it.y > sy - CHIP_CLEAR) it.y = sy - CHIP_CLEAR
+          } else if (it.y <= sy && it.y > sy - CHIP_CLEAR) {
+            const floor = i > 0 ? items[i - 1].y + TRAIN_SPACING : -Infinity
+            it.y = sy - CHIP_CLEAR >= floor ? sy - CHIP_CLEAR : sy + CHIP_CLEAR
+          } else if (it.y > sy && it.y < sy + CHIP_CLEAR) {
+            it.y = sy + CHIP_CLEAR
+          }
+        }
+        // Keep vertical position on-canvas without pushing a run chip into the bottom terminus capsule.
+        if (it.y > maxY) it.y = p.phase === "run" ? botY - CHIP_CLEAR : maxY
+        if (p.phase === "run" && p.from && p.to && p.from !== p.to) {
+          it.x = layout.edgeXForY(p.from, p.to, dir, it.y)
         }
       }
-    }
-    for (const { run, y } of items) {
-      const x = dir === "UP" ? TRACK_UP_X : TRACK_DN_X
-      seen.add(run.id)
-      let node = trainNodes.get(run.id)
-      if (!node) {
-        node = make("g", { class: "dg-train", role: "button", tabindex: 0, "data-dir": dir, "data-id": run.id })
-        node.append(
-          // The visible chip is 18 px; this transparent circle takes the taps so
-          // the target is ~42 px, the same order as a row (--row: 44px). The
-          // viewBox is sized to the measured width, so user units are CSS px.
-          make("circle", { r: TRAIN_R + 12, class: "dg-train-hit", fill: "none" }),
-          make("circle", { r: TRAIN_R + 7, class: "dg-train-glow", filter: "url(#dg-glow)" }),
-          make("circle", { r: TRAIN_R + 6, class: "dg-train-halo" }),
-          make("circle", { r: TRAIN_R, class: "dg-train-body", fill: COLORS[dir] }),
-          make("path", { d: dir === "UP" ? "M-4 2.5 L0 -3.5 L4 2.5 Z" : "M-4 -2.5 L0 3.5 L4 -2.5 Z", class: "dg-train-arrow" }),
-          make("g", { class: "dg-late" }),
-        )
-        layer.append(node)
-        trainNodes.set(run.id, node)
+      // Second reverse pass separates chips pushed upward off a bottom terminus or maxY clamp.
+      for (let i = items.length - 2; i >= 0; i -= 1) {
+        const it = items[i]
+        const next = items[i + 1]
+        if (next.y - it.y < TRAIN_SPACING) {
+          const p = it.run.pos
+          if (p.phase !== "run") continue
+          const isOwnStop = (code) => (p.phase === "dwell" || p.phase === "wait" || p.phase === "arrived") && (code === p.from || code === p.to)
+          let target = next.y - TRAIN_SPACING
+          let blocked = false
+          for (let k = capsules.length - 1; k >= 0; k -= 1) {
+            const row = capsules[k]
+            if (isOwnStop(row.code)) continue
+            if (Math.abs(target - row.y) < CHIP_CLEAR) {
+              if (row.y > topY + 1) target = row.y - CHIP_CLEAR
+              else { blocked = true; break }
+            }
+          }
+          if (!blocked && target >= topY + CHIP_CLEAR) {
+            it.y = target
+            if (p.from && p.to && p.from !== p.to) {
+              it.x = layout.edgeXForY(p.from, p.to, dir, it.y)
+            }
+          }
+        }
       }
-      node.setAttribute("transform", `translate(${x} ${y.toFixed(1)})`)
-      node.dataset.delay = run.delay === true ? "1" : "0"
-      node.dataset.short = isShortTrip(run) ? "1" : "0"
-      node.dataset.phase = run.pos.phase
-      node.dataset.level = String(lateLevel(run))
-      paintLateTag(node, run)
+
+      for (const { run, x, y } of items) {
+        seen.add(run.id)
+        let node = trainNodes.get(run.id)
+        if (!node) {
+          node = make("g", { class: "dg-train", role: "button", tabindex: 0, "data-dir": dir, "data-id": run.id })
+          node.append(
+            make("circle", { r: TRAIN_R + 12, class: "dg-train-hit", fill: "none" }),
+            make("circle", { r: TRAIN_R + 7, class: "dg-train-glow", filter: "url(#dg-glow)" }),
+            make("circle", { r: TRAIN_R + 6, class: "dg-train-halo" }),
+            make("circle", { r: TRAIN_R, class: "dg-train-body", fill: COLORS[dir] }),
+            make("path", { d: dir === "UP" ? "M-4 2.5 L0 -3.5 L4 2.5 Z" : "M-4 -2.5 L0 3.5 L4 -2.5 Z", class: "dg-train-arrow" }),
+            make("g", { class: "dg-late" }),
+          )
+          layer.append(node)
+          trainNodes.set(run.id, node)
+        }
+        node.setAttribute("transform", `translate(${x.toFixed(1)} ${y.toFixed(1)})`)
+        node.dataset.delay = run.delay === true ? "1" : "0"
+        node.dataset.short = isShortTrip(run) ? "1" : "0"
+        node.dataset.phase = run.pos.phase
+        node.dataset.level = String(lateLevel(run))
+        node.dataset.viaRac = run.viaRacecourse ? "1" : "0"
+        paintLateTag(node, run)
+      }
     }
   }
 
@@ -1090,10 +1472,6 @@ function syncTrains() {
   paintPickState()
 }
 
-// Which chip is chosen is click-time state, so it is painted by render() as
-// well as by the frame loop: a chip that only learned it was picked on the next
-// animation frame would spend one frame unlit — and in a background tab, where
-// rAF never runs, it would never light at all.
 function paintPickState() {
   const s = t()
   for (const [id, node] of trainNodes) {
@@ -1111,7 +1489,6 @@ function isLate(run) {
   return (run.late?.sec ?? 0) >= GAP_SHOW_SEC
 }
 
-// 0 normal, 3 the gap to the train in front is long (yellow).
 function lateLevel(run) {
   return isLate(run) ? 3 : 0
 }
@@ -1120,8 +1497,6 @@ function lateText(run) {
   return isLate(run) ? t().gapTag(run.late.sec) : ""
 }
 
-// A small tag above a train whose gap to the one in front is 60 s or more
-// longer than the line's measured headway.
 function paintLateTag(node, run) {
   const tag = node.querySelector(".dg-late")
   const text = lateText(run)
@@ -1139,6 +1514,7 @@ function paintLateTag(node, run) {
 
 function loop() {
   requestAnimationFrame(loop)
+  if (state.replayMode || !tracker) return
   state.runs = tracker.frame(Date.now(), state.pickId)
   syncTrains()
 }
@@ -1147,14 +1523,13 @@ function loop() {
 
 function wireControls() {
   document.addEventListener("visibilitychange", () => {
-    if (document.hidden) return
+    if (document.hidden || state.replayMode) return
     render()
     refresh(false)
   })
-  window.addEventListener("online", () => refresh(false))
-  // The capsule fills are derived from the page background, so a system theme
-  // flip (when no manual preference is saved) or a Day/Night button tap
-  // recomputes the 27 values without throwing away painted train nodes.
+  window.addEventListener("online", () => {
+    if (!state.replayMode) refresh(false)
+  })
   if (typeof matchMedia === "function") {
     const scheme = matchMedia("(prefers-color-scheme: dark)")
     scheme.addEventListener?.("change", () => {
@@ -1163,6 +1538,12 @@ function wireControls() {
       render()
     })
   }
+  els.lineBar?.addEventListener("click", (event) => {
+    const pill = event.target.closest?.(".line-pill[data-line]")
+    if (!pill) return
+    const next = pill.dataset.line
+    if (next && (next !== currentLine || state.replayMode)) switchLine(next, { updateUrl: true, replayUrl: null })
+  })
   els.themeToggle?.addEventListener("click", () => {
     const next = nextTheme(effectiveTheme())
     writePref(THEME_KEY, next)
@@ -1174,10 +1555,6 @@ function wireControls() {
     const code = event.target.value
     if (code) jumpToStation(code, { scroll: true, flash: true })
   })
-  // One delegated listener covers every chip and station row, including the
-  // ones drawn later: tapping the same train again, tapping empty diagram
-  // space, or Escape all leave the selection. A station row opens its card
-  // and keeps any picked train, so both views can be read side by side.
   els.svg.addEventListener("click", (event) => {
     const chip = event.target.closest?.(".dg-train")
     if (chip) {
@@ -1218,7 +1595,6 @@ function wireControls() {
   })
   document.addEventListener("keydown", (event) => {
     if (event.key === "Escape") {
-      // The card is the topmost thing on screen, so it closes first.
       if (card?.close()) {
         syncOpenRow(null)
         return
@@ -1249,8 +1625,6 @@ function wireControls() {
       openStationCard(row.dataset.code)
     }
   })
-  // Rebuild when the diagram's width changes, including the first time it
-  // gets one: a pane that was hidden at load measures 0 and builds nothing.
   let resizeTimer = 0
   let builtWidth = 0
   const onWidth = (width) => {

@@ -12,10 +12,15 @@ const sw = read("sw.js")
 const shell = new Set([...(sw.match(/const SHELL = \[([\s\S]*?)\]/u)?.[1] ?? "").matchAll(/["']([^"']+)["']/gu)].map((m) => normalize(m[1])))
 const required = new Set()
 // Data files are fetched at runtime (fetchJson), so the import graph below
-// cannot find them: every top-level file in data/ has to be listed by hand.
-// Subdirectories like data/lines/ are added to SHELL when the UI loads them.
+// cannot find them: every top-level file in data/ and every line config under
+// data/lines/ has to be listed by hand.
 for (const name of readdirSync(resolve(root, "data"))) {
   if (statSync(resolve(root, "data", name)).isFile()) required.add(`data/${name}`)
+}
+for (const name of readdirSync(resolve(root, "data/lines"))) {
+  if (name.endsWith(".json") && statSync(resolve(root, "data/lines", name)).isFile()) {
+    required.add(`data/lines/${name}`)
+  }
 }
 for (const m of read("index.html").matchAll(/(?:src|href)=["']([^"']+)["']/gu)) {
   if (m[1].startsWith("#") || /^https?:/u.test(m[1])) continue
@@ -52,6 +57,6 @@ for (const p of manifestPaths) {
   if (rel !== "" && !existsSync(resolve(root, rel))) { console.error(`✗ site.webmanifest path ${p} does not exist`); failed += 1 }
 }
 const cache = sw.match(/const CACHE = "([^"]+)"/u)?.[1]
-if (cache !== "mtr-traffic-shell-v15") { console.error(`✗ cache name ${cache}`); failed += 1 }
+if (cache !== "mtr-traffic-shell-v16") { console.error(`✗ cache name ${cache}`); failed += 1 }
 if (failed) process.exit(1)
 console.log(`✓ service worker shell covers ${required.size} loaded files`)

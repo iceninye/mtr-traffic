@@ -443,5 +443,17 @@
    "priorSec": 150,
    "priorSecRev": 180
   }
+ ],
+ "tunnels": [
+  {
+   "from": "EXC",
+   "to": "HUH",
+   "name": "過海隧道"
+  },
+  {
+   "from": "KOT",
+   "to": "TAW",
+   "name": "畢架山隧道"
+  }
  ]
 }

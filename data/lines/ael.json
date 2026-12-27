@@ -137,5 +137,17 @@
    "priorSec": 90,
    "priorSecRev": 90
   }
+ ],
+ "tunnels": [
+  {
+   "from": "HOK",
+   "to": "KOW",
+   "name": "西區沉管隧道"
+  },
+  {
+   "from": "TSY",
+   "to": "AIR",
+   "name": "青馬大橋"
+  }
  ]
 }

@@ -2,6 +2,29 @@
 
 所有重要改動都會記錄喺此檔。
 
+## [0.9.0] - 2026-12-27
+
+正式將 `mtr-traffic` 由屯馬綫單綫擴展至**全港鐵 10 條重鐵綫**（`TML`、`AEL`、`DRL`、`EAL`、`ISL`、`KTL`、`SIL`、`TCL`、`TKL`、`TWL`），分兩階段完成：Stage 2A（PR #14，已合併入 `main`）交付通用 DAG 10 公理物理引擎與 10 綫配置；Stage 2B 交付前端 10 綫切換器、Y 型分岔／可摺疊馬場並聯雙軌圖、PWA `shell-v16` 升版及雙視口 DOM 幾何驗收。
+
+### Stage 2B — 前端 10 綫切換與分岔／馬場 SVG UI
+- **10 綫切換列與狀態隔離**（[index.html](index.html)、[assets/app.js](assets/app.js)、[assets/app.css](assets/app.css)、[assets/helpers.js](assets/helpers.js)）：
+  - 頁首新增橫向緊湊可捲動 10 綫膠囊列 `#line-bar`，讀自 `data/lines/index.json` 並套用港鐵標準色；支援 `?line=XXX`、`#XXX` 與 `localStorage`（`mtr-traffic-line`）記憶，預設維持 `TML`。
+  - 每次切換以 `AbortController` ＋ `switchGen` 取消並忽略在途舊請求，徹底重置 `feed`、`network`、`model`、`edgeTracker`、`tracker`、`measuredHeadways`、快跳站選單、標題與方向欄（例如 `DRL` 顯示 `往欣澳／往迪士尼`），零跨綫殘留。
+- **全面去 TML 硬編碼與 WCAG 主題調色**（[assets/line-meta.js](assets/line-meta.js)、[assets/strings.js](assets/strings.js)、[assets/station-card.js](assets/station-card.js)、`data/lines/*.json`）：
+  - 補齊公開隧道／大橋標示（`tunnels`：`大欖隧道`、`過海隧道`、`畢架山隧道`、`東區海底隧道`、`西區沉管隧道`、`青馬大橋`、`南風隧道`）及 `tools/validate_data.mjs` 驗證。
+  - 新增 `linePalette()` 針對全部 10 綫 × 日間／夜間兩套主題自動調整亮度，確保描邊對底色 ≥ 3:1、欄頭墨色對底色與 14% 着色 ≥ 4.5:1、作用中膠囊字色 ≥ 4.5:1。
+  - `KTL WHA`、`TKL POA`、`DRL SUN/DIS` 顯示 `單月台` 徽章；`AEL AIR` 顯示 `1/3月台`／`2/4月台` 雙側月台提示；多轉乘大站（`ADM`、`CEN`、`HOK`）自動縮為 2 字簡稱避免撞倒數欄。
+- **Y 型分岔與可摺疊馬場並聯軌**（[assets/line-meta.js](assets/line-meta.js)、[assets/app.js](assets/app.js)）：
+  - `TKL`（`TKO → HAH–POA / LHP`）與 `EAL`（`SHS → LOW / LMC`）主幹直落、支綫於右側縮排並以平滑三次貝茲彎軌連接；分岔／短程列車副欄顯示目的地提示（如 `往康城`、`往落馬洲`、`往調景嶺`）。
+  - `EAL` `RAC` 馬場並聯軌於非賽馬日自動摺疊（15 站，零空軌、零誤報）；賽馬日展開於 `SHT`–`UNI` 之間（16 站），一般列車行 `FOT`、馬場列車行 `RAC` 互不重疊。
+  - `lib/mtr-feed.js` 支援 `AbortSignal` 取消與黑屏計數；半數以上非可選站出現 `curr_time="-"` 時顯示「港鐵暫停更新此綫實時資料」；出現真實 `isdelay="Y"` 顯示延誤提醒。
+- **可選離線重放模式**：支援 `?replay=<url>` 讀取 `.jsonl.gz` 考卷驗證分岔、`RAC` 展開／摺疊、極密班距、`DRL` 黑屏橫幅與 `AEL` 雙側月台。
+- **PWA 快取升版**：`sw.js` 升至 `mtr-traffic-shell-v16`，預快取 `assets/line-meta.js` 與全部 `data/lines/*.json`（保留 `data/tml-network.json` 向下兼容，`tools/fixtures/` 嚴格排除在外）；`BUILD.version` 升至 `"0.9.0"`；同步更新 `tools/validate_sw.mjs`、`tools/validate_model.mjs`、`docs/APP.md`、`docs/ALGORITHM.md`。
+
+### Stage 2A — 多綫 DAG 10 公理引擎（PR #14）
+- 6 個核心模組（`mtr-schedule.js`、`mtr-network.js`、`mtr-feed.js`、`tml-model.js`、`mtr-occupancy.js`、`tml-motion.js`）擴展至 10 條重鐵綫；`valid="N"` 全局保留（僅 `AEL` 回報）；共用主幹維持單一隊列差分佔用與 1D 保序 DP。
+- TML 8 段考卷零倒退（**84 → 82**，硬紅線全 `0`）；新增 9 段多綫黃金考卷（合計 **51 / 90**，硬紅線與 `speed` 全 `0`）。
+
 ## [0.8.1] - 2026-12-18
 
 本節係 PR #11 merge `0.8.0`（`5f61ddc`，shell v14）入 `main` 之後、呢條分支全部未入 `main` 嘅改動：**總站物理折返備車**、**進站 `visualStandoff` 距離**、**手機膠囊避讓**、**早繁爬坡班距修復**，連同十公理尺同引擎嘅**離站轉態對齊（release semantics）**源頭修正，以及公理 ⑩ 豁免嘅 **per-run-id 收緊**。快取升做 `mtr-traffic-shell-v15`，activate 時刪走舊版，手機端保證收到新繪畫邏輯。審計全程數字見下面 0.8.0 節「接管後 60 小時全量複審」 subsection 加本節最後一條。
