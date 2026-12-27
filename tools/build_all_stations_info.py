@@ -4,6 +4,7 @@ heavy rail lines (98 unique stations, 121 line-station pairs) from verified
 public sources only.
 
     python3 tools/build_all_stations_info.py
+    python3 tools/build_all_stations_info.py --from-cache
     python3 tools/build_all_stations_info.py --no-recordings
 
 Authoritative public sources:
@@ -14,9 +15,10 @@ Authoritative public sources:
        - mtr_lines_fares.csv (9 heavy rail lines, 7-column fares)
        - airport_express_fares.csv (AEL, 4-column fares)
        - light_rail_routes_and_stops.csv & mtr_bus_routes.csv
-  3. OpenStreetMap Overpass API (railway=subway_entrance, ODbL 1.0) -> exits
-  4. Verified official MTR archive PDFs (layouts/ & maps/, HTTP 200 for 98/98)
-  5. Optional empirical platform audit from /tmp/mtr-all-recordings (if present)
+  3. OpenStreetMap Overpass API (railway=subway_entrance / train_station_entrance, ODbL 1.0) -> exits
+  4. Lands Department Vector Map Label API (CSDI / HK Map Service) -> exit landmarks
+  5. Verified official MTR archive PDFs (layouts/ & maps/, HTTP 200 for 98/98)
+  6. Optional empirical platform audit from /tmp/mtr-all-recordings (if present)
 
 No internal MTR data is ever included, and any missing secondary field (e.g.
 EAL RAC barrier-free facilities or fares, or unserved AEL city pairs) is left
@@ -59,6 +61,16 @@ socket.getaddrinfo = _prefer_ipv4
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
+sys.path.insert(0, HERE)
+from build_station_info import (  # noqa: E402
+    LANDS_API_DOC,
+    LANDS_NOTICE,
+    LANDS_TILE,
+    LANDS_TNC,
+    landmark_pool,
+    pair_landmarks,
+)
+
 DATA_DIR = os.path.join(ROOT, "data")
 LINES_INDEX = os.path.join(DATA_DIR, "lines", "index.json")
 OUT_COLORS = os.path.join(DATA_DIR, "station-colors.json")
@@ -66,7 +78,7 @@ OUT_INFO = os.path.join(DATA_DIR, "stations-info.json")
 DEFAULT_RECORDINGS = "/tmp/mtr-all-recordings"
 PLATFORM_MIN_SHARE = 0.001  # 0.1% minimum share per (line, station, direction)
 
-USER_AGENT = "mtr-traffic-build/0.9.2 (+https://github.com/iceninye/mtr-traffic)"
+USER_AGENT = "mtr-traffic-build/0.9.3 (+https://github.com/iceninye/mtr-traffic)"
 
 WIKI_URL = (
     "https://zh.wikipedia.org/w/api.php?action=query"
@@ -90,12 +102,31 @@ OVERPASS_URLS = [
     "https://overpass.private.coffee/api/interpreter",
     "https://overpass-api.de/api/interpreter",
 ]
-OVERPASS_QUERY = '[out:json][timeout:30];node["railway"="subway_entrance"](22.15,113.82,22.57,114.45);out body;'
+OVERPASS_QUERY = (
+    '[out:json][timeout:30];'
+    '(node["railway"="subway_entrance"](22.15,113.82,22.57,114.45);'
+    'node["railway"="train_station_entrance"](22.15,113.82,22.57,114.45););'
+    'out body;'
+)
 OSM_NOTICE = "© OpenStreetMap contributors"
 OSM_LICENSE_URL = "https://www.openstreetmap.org/copyright"
 
+# Compact category codes stored in data/stations-info.json (expanded by app.js).
+LANDMARK_CAT_CODE = {
+    "building": "b",
+    "site": "s",
+    "street": "r",
+    "transport": "t",
+}
+
 # Shared-complex exit-letter boundaries on public MTR signage.
+# - ADM: A-F only (keeps CEN Exit L / CCB Tower from misattributing to ADM)
+# - KOW: A-F only (keeps West Kowloon HSR K1/K2/K4/L/M/P off Kowloon MTR)
+# - AUS: A-F only (G-N belong to West Kowloon HSR)
+# - ETS: J, K, L, M, N, P; TST: A-H, R
 ALLOWED_EXIT_PREFIX = {
+    "ADM": set("ABCDEF"),
+    "KOW": set("ABCDEF"),
     "AUS": set("ABCDEF"),
     "ETS": set("JKLMNP"),
     "TST": set("ABCDEFGHR"),
@@ -387,6 +418,7 @@ def audit_recordings(root: str) -> dict[str, dict[str, dict[str, list[str]]]]:
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--no-recordings", action="store_true", help="Skip scanning /tmp/mtr-all-recordings")
+    parser.add_argument("--from-cache", action="store_true", help="Reuse cached .cache/landsd/ tiles without refetching")
     parser.add_argument("--recordings-dir", default=DEFAULT_RECORDINGS)
     args = parser.parse_args()
 
@@ -600,12 +632,17 @@ def main() -> None:
             en = name_raw
         # Dedupe same exit letter keeping node with better name or closer to station
         prev = raw_exits[best_code].get(ref)
-        if prev is None or (not prev["name"] and zh) or (prev["name"] and zh and best_dist < prev["dist"]):
+        has_zh = bool(zh)
+        if prev is None or (not prev["hasZh"] and has_zh) or (prev["hasZh"] == has_zh and best_dist < prev["dist"]):
             raw_exits[best_code][ref] = {
                 "id": ref,
                 "name": zh or f"{ref} 出口",
                 "nameEn": en or None,
+                "hasZh": has_zh,
                 "src": "osm",
+                "lat": round(lat, 6),
+                "lng": round(lon, 6),
+                "osmId": f"node/{el['id']}",
                 "dist": best_dist,
                 "accessible": sorted(bf_exits_by_code[best_code].get(ref, set())),
             }
@@ -618,7 +655,11 @@ def main() -> None:
                     "id": ref,
                     "name": f"{ref} 出口",
                     "nameEn": None,
+                    "hasZh": False,
                     "src": "mtr-bf",
+                    "lat": None,
+                    "lng": None,
+                    "osmId": None,
                     "accessible": sorted(badges),
                 }
         # Concourse split guard: drop bare X when X1+ exists
@@ -626,6 +667,54 @@ def main() -> None:
         for eid in list(raw_exits[code].keys()):
             if len(eid) == 1 and eid in split_letters:
                 del raw_exits[code][eid]
+
+    # 5b. Lands Department Vector Map Label API landmarks (all 98 stations)
+    lands_stamp = today
+    landmarks_by_code: dict[str, dict[str, list[list]]] = {}
+    missing_lm_exits: list[tuple[str, str, str, str]] = []
+    stations_with_lm = 0
+    exits_with_lm = 0
+    total_lm_rows = 0
+    for idx, code in enumerate(all_codes, 1):
+        pool, stamp = landmark_pool(stations[code], from_cache=args.from_cache)
+        if stamp:
+            lands_stamp = stamp
+        exit_rows = []
+        for eid in sorted(raw_exits[code].keys(), key=exit_sort_key):
+            ex = raw_exits[code][eid]
+            exit_rows.append({
+                "ref": ex["id"],
+                "lat": ex.get("lat"),
+                "lng": ex.get("lng"),
+                "osmId": ex.get("osmId"),
+                "src": ex["src"],
+            })
+        paired = pair_landmarks(pool, exit_rows)
+        st_compact: dict[str, list[list]] = {}
+        st_has_lm = False
+        for er in exit_rows:
+            oid = er["osmId"]
+            rows = paired.get(oid, []) if oid else []
+            if rows:
+                compact_rows = []
+                for r in rows:
+                    c_code = LANDMARK_CAT_CODE.get(r["c"], r["c"])
+                    tup = [r["n"], c_code, r["m"]]
+                    if r.get("en"):
+                        tup.append(r["en"])
+                    compact_rows.append(tup)
+                st_compact[er["ref"]] = compact_rows
+                st_has_lm = True
+                exits_with_lm += 1
+                total_lm_rows += len(compact_rows)
+            else:
+                reason = "mtr-bf (no coordinates)" if er["src"] != "osm" else "osm (0 LandsD labels within 400m)"
+                missing_lm_exits.append((code, er["ref"], er["src"], reason))
+        if st_has_lm:
+            stations_with_lm += 1
+        landmarks_by_code[code] = st_compact
+        if idx % 20 == 0 or idx == len(all_codes):
+            print(f"  LandsD landmarks: {idx}/{len(all_codes)} stations processed")
 
     # 6. Empirical platforms from 10-day recordings (if available)
     rec_plats = {} if args.no_recordings else audit_recordings(args.recordings_dir)
@@ -642,6 +731,7 @@ def main() -> None:
     for code in all_codes:
         low = code.lower()
         exits_list = []
+        st_lms = landmarks_by_code.get(code, {})
         for eid in sorted(raw_exits[code].keys(), key=exit_sort_key):
             ex = raw_exits[code][eid]
             row_ex: dict = {
@@ -653,6 +743,9 @@ def main() -> None:
                 row_ex["nameEn"] = ex["nameEn"]
             if ex.get("accessible"):
                 row_ex["accessible"] = ex["accessible"]
+            lms = st_lms.get(eid)
+            if lms:
+                row_ex["landmarks"] = lms
             exits_list.append(row_ex)
 
         plats_for_st: dict[str, dict[str, list[str]]] = {}
@@ -693,11 +786,17 @@ def main() -> None:
             "faresSnapshot": fares_date,
             "aelFaresSnapshot": ael_fares_date,
             "osmSnapshot": osm_date,
+            "landsdSnapshot": lands_stamp,
             "platformsSource": "empirical public getSchedule.php 10-day full audit (2026-12-17..2026-12-26, share >= 0.1%)" if rec_plats else "",
             "attribution": {
                 "dataGovHk": {
                     "notice": "data.gov.hk / MTR Open Data",
                     "url": DATASET_PAGE,
+                },
+                "landsd": {
+                    "notice": LANDS_NOTICE,
+                    "api": LANDS_API_DOC,
+                    "terms": LANDS_TNC,
                 },
                 "osm": {
                     "notice": OSM_NOTICE,
@@ -723,6 +822,13 @@ def main() -> None:
         f"{total_fac} facility rows, {total_exits} exits, "
         f"{total_plats} line-station platform records, {len(fares_out)} fare matrices"
     )
+    print(
+        f"LandsD landmark coverage: {stations_with_lm}/{len(stations_out)} stations, "
+        f"{exits_with_lm}/{total_exits} exits, {total_lm_rows} landmarks (landsdSnapshot={lands_stamp})"
+    )
+    print(f"Remaining exits without landmarks ({len(missing_lm_exits)}):")
+    for code, ref, src, reason in missing_lm_exits:
+        print(f"  {code} {ref:<3s} [{src}] {reason}")
 
 
 if __name__ == "__main__":

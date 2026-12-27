@@ -268,12 +268,13 @@ for (const m of tmlBlock.matchAll(/([A-Z]{3}): \{ bg: "(#[0-9a-f]{6})", fg: "(#[
 // All-line compact station info: data/stations-info.json.
 const allInfo = read("data/stations-info.json")
 const allInfoBytes = readFileSync(join(root, "data/stations-info.json")).length
-check(allInfoBytes <= 300_000, `data/stations-info.json is ${allInfoBytes} bytes, over the 300 KB ceiling`)
+check(allInfoBytes <= 500_000, `data/stations-info.json is ${allInfoBytes} bytes, over the 500 KB ceiling`)
 check(allInfo.meta?.version === 1, "stations-info.json must declare version 1")
-for (const key of ["builtAt", "snapshot", "linesSnapshot", "faresSnapshot", "aelFaresSnapshot", "osmSnapshot"]) {
+for (const key of ["builtAt", "snapshot", "linesSnapshot", "faresSnapshot", "aelFaresSnapshot", "osmSnapshot", "landsdSnapshot"]) {
   check(/^\d{4}-\d{2}-\d{2}$/.test(allInfo.meta?.[key] ?? ""), `stations-info.json meta.${key} must be a date`)
 }
 check(allInfo.meta?.attribution?.osm?.license === "ODbL 1.0", "stations-info.json OSM licence must be ODbL 1.0")
+check(allInfo.meta?.attribution?.landsd?.notice === "Map from Lands Department", "stations-info.json LandsD notice missing")
 const catalogKeys = Object.keys(allInfo.catalog ?? {})
 check(catalogKeys.length >= 30, `stations-info.json catalog has only ${catalogKeys.length} entries`)
 for (const [k, v] of Object.entries(allInfo.catalog ?? {})) {
@@ -282,9 +283,13 @@ for (const [k, v] of Object.entries(allInfo.catalog ?? {})) {
 }
 const allInfoCodes = Object.keys(allInfo.stations ?? {})
 check(allInfoCodes.length === 98 && [...allLineStations].every((c) => allInfoCodes.includes(c)), "stations-info.json must cover all 98 unique stations")
+const lmCats = new Set(["b", "s", "r", "t"])
 let platPairs = 0
 let allFacTotal = 0
 let allExitTotal = 0
+let allLmStations = 0
+let allLmExits = 0
+let allLmTotal = 0
 for (const code of allInfoCodes) {
   const st = allInfo.stations[code]
   const lower = code.toLowerCase()
@@ -311,11 +316,33 @@ for (const code of allInfoCodes) {
   allFacTotal += facs.length
   const stExits = st.exits ?? []
   check(Array.isArray(stExits) && stExits.length >= 1, `stations-info.json ${code} must have >= 1 exit`)
+  let stHasLm = false
   for (const e of stExits) {
     check(/^[A-Z]\d{0,2}$/.test(e.id ?? "") && typeof e.name === "string" && e.name.length > 0, `stations-info.json ${code} bad exit ${e.id}`)
+    if (e.landmarks !== undefined) {
+      check(Array.isArray(e.landmarks) && e.landmarks.length >= 1, `stations-info.json ${code} ${e.id} landmarks must be non-empty array when present`)
+      for (const lm of e.landmarks) {
+        check(
+          Array.isArray(lm) &&
+            (lm.length === 3 || lm.length === 4) &&
+            typeof lm[0] === "string" &&
+            lm[0].length > 0 &&
+            lmCats.has(lm[1]) &&
+            Number.isInteger(lm[2]) &&
+            lm[2] >= 0 &&
+            (lm.length === 3 || (typeof lm[3] === "string" && lm[3].length > 0)),
+          `stations-info.json ${code} ${e.id} bad landmark tuple`,
+        )
+      }
+      stHasLm = true
+      allLmExits += 1
+      allLmTotal += e.landmarks.length
+    }
   }
+  if (stHasLm) allLmStations += 1
   allExitTotal += stExits.length
 }
+check(allLmStations >= 90 && allLmExits >= 500, `stations-info.json landmark coverage too low: ${allLmStations}/98 stations, ${allLmExits}/${allExitTotal} exits`)
 check(platPairs === 121, `expected 121 line-station platform records, got ${platPairs}`)
 for (const ln of expectedLines) {
   const f = allInfo.fares?.[ln]
@@ -350,4 +377,4 @@ const ealPair = (a, b) => {
 check(ealPair("RAC", "ADM") === null, "EAL RAC fare pair must be null (absent from official CSV)")
 
 if (failed) process.exit(1)
-console.log(`✓ data ok: ${codes.length} stations, ${total.toFixed(2)} km, TML info ${infoCodes.length} stations / ${infoCodes.reduce((n, code) => n + info.stations[code].facilities.length, 0)} facilities / ${allExits.length} exits / ${allLandmarks.length} landmarks / ${farePairs} fare pairs (${bytes} bytes), all-line info ${allInfoCodes.length} stations / ${platPairs} platforms / ${allFacTotal} facilities / ${allExitTotal} exits (${allInfoBytes} bytes), ${lineIndex.lines.length} line configs ok`)
+console.log(`✓ data ok: ${codes.length} stations, ${total.toFixed(2)} km, TML info ${infoCodes.length} stations / ${infoCodes.reduce((n, code) => n + info.stations[code].facilities.length, 0)} facilities / ${allExits.length} exits / ${allLandmarks.length} landmarks / ${farePairs} fare pairs (${bytes} bytes), all-line info ${allInfoCodes.length} stations / ${platPairs} platforms / ${allFacTotal} facilities / ${allExitTotal} exits / ${allLmExits} exits with ${allLmTotal} landmarks (${allInfoBytes} bytes), ${lineIndex.lines.length} line configs ok`)

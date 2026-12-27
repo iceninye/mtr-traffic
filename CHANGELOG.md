@@ -2,6 +2,33 @@
 
 所有重要改動都會記錄喺此檔。
 
+## [0.9.3] - 2026-12-27
+
+徹底解決 `v0.9.2` 真機實測發現嘅兩項車站卡體驗問題：**其餘 9 條綫出口無地標文字**，以及**無障礙通道徽章裸印「同一層」「斜道」意義不明**。
+
+### 全港鐵 98 站補齊地政總署逐出口地標（100% 權威公開資料）
+- `tools/build_all_stations_info.py` 沿用屯馬綫同一條公開管線（地政總署 Vector Map Label API，`mapapi.hkmapservice.gov.hk` + `tools/mvt.py`），新增 `--from-cache` 選項並於 `OVERPASS_QUERY` 加入 `train_station_entrance`。
+- 補回共用轉乘群組出口前綴邊界：`ADM`（`A–F`）與 `KOW`（`A–F`），修正中環站 `L` 出口（中國建設銀行大廈）誤歸金鐘站及西九龍高鐵站 `K1/K2/K4/L/M/P` 出口誤歸九龍站。
+- **`data/stations-info.json`**（`372,829 bytes`，gzip `93,032 bytes`，緊湊元組 `[名稱, 類別碼, 距離, 英文名?]` 並由 `assets/app.js` 還原）：
+  - **98/98 個車站**、**569/580 個出口**（100% 有座標嘅 OSM 出口）、合共 **4,807 條地政總署地標**；
+  - 剩餘 **11 個無地標出口**（`CHH C4`、`HUH A1/B1/B2/C1/C2/C3`、`KOW A/B`、`KWT D2`、`TSY E`）全屬 `mtr-bf` 缺座標出口，絕不捏造。
+  - `data/tml-stations-info.json` 維持零改動。
+
+### 清晰無障礙通道徽章文案與圖示
+- [assets/strings.js](assets/strings.js) 與 [assets/station-card.js](assets/station-card.js)：
+  - 移除裸印「同一層」「斜道」，改為附無障礙圖示嘅清晰標示：**`無障礙平路`**、**`無障礙斜道`**、**`升降機`**、**`輪椅升降台`**、**`垂直升降台`**、**`輪椅輔助車`**；
+  - 每個徽章加上完整 `title` 與 `aria-label`（例如「此出口設無障礙通道：與地面同層，無梯級」）。
+  - 修正註腳說明：「僅標示港鐵公開資料有列明出口編號之無障礙設施；未標示不代表沒有設施」。
+
+### 無地標車站／出口優雅排版
+- 若出口缺 OSM 站名但已有地政總署地標（如上水站 `A1–E`），出口列標題直接顯示最多 2 個最近代表地標預覽（優先大廈／地點），撳入展開完整清單。
+- 若全站皆無出口地標，區塊標題動態改為「出口與無障礙通道」，並改用緊湊膠囊格仔（`.sc-exit-grid`），唔再撐開十行空白列表。
+- 有地標車站內嘅個別無座標／無地標出口收窄為非展開緊湊列（`.sc-exit-head-compact`，唔顯示 `＋`），並標示「無座標資料」／「暫無周邊地標」。
+
+### PWA 快取、驗證與署名同步
+- `sw.js` 升至 **`mtr-traffic-shell-v19`**（確認 `tools/fixtures/` 不在預快取）；`assets/app.js` `BUILD.version` 升至 `"0.9.3"`。
+- 同步更新 `NOTICE.md`（第 7.2 節涵蓋全 98 站）、`docs/APP.md`、`tools/validate_sw.mjs`、`tools/validate_data.mjs`（新增 `landsdSnapshot`、署名與元組校驗及 500 KB 上限）與 `tools/validate_model.mjs`（鎖死徽章文案與動態標題斷言）。
+
 ## [0.9.2] - 2026-12-27
 
 獨立審計後將月台實證改為**全量掃描＋單向佔比 ≥ 0.1% 門檻**，消除隨機抽樣造成嘅偶然差異並確保重跑 100% 可重現。

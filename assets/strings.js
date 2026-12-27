@@ -169,14 +169,17 @@ export const STRINGS = {
     // only what MTR's own barrier-free data names for that exit, so an exit
     // with no badge says nothing either way.
     cardExitsTitle: "出口與周邊地標",
+    cardExitsTitleNoLm: "出口與無障礙通道",
     cardExitLabel: (id) => `出口 ${id}`,
     cardExitsNone: "暫無出口資料",
     cardExitsFilterLabel: "搜尋出口或地標",
     cardExitsFilterPlaceholder: "搜尋大廈、屋苑、街道、地標…",
     cardExitsFilterNone: "沒有相符的出口或地標",
     cardExitLandmarksNone: "附近沒有已配對的地標",
+    cardExitLandmarksNoneShort: "暫無周邊地標",
     cardExitNoCoord: "港鐵公開資料列出此出口，暫無座標",
-    cardExitNote: "僅標示港鐵公開資料有列明出口編號之無障礙設施",
+    cardExitNoCoordShort: "無座標資料",
+    cardExitNote: "僅標示港鐵公開資料有列明出口編號之無障礙設施；未標示不代表沒有設施",
     cardDist: (m) => `約 ${m}m`,
     cardLandmarkCat: {
       building: "大廈",
@@ -186,11 +189,19 @@ export const STRINGS = {
     },
     cardBadge: {
       lift: "升降機",
-      ramp: "斜道",
+      ramp: "無障礙斜道",
       "wheelchair-platform": "輪椅升降台",
       "vertical-platform": "垂直升降台",
       "wheelchair-aid": "輪椅輔助車",
-      level: "同一層",
+      level: "無障礙平路",
+    },
+    cardBadgeDesc: {
+      lift: "此出口設無障礙通道：升降機直達大堂或地面",
+      ramp: "此出口設無障礙通道：設有無障礙斜道",
+      "wheelchair-platform": "此出口設無障礙通道：設有輪椅升降台（樓梯升降機）",
+      "vertical-platform": "此出口設無障礙通道：設有垂直升降台",
+      "wheelchair-aid": "此出口設無障礙通道：提供輪椅輔助車服務",
+      level: "此出口設無障礙通道：與地面同層，無梯級",
     },
     cardPaidLift: "付費區內設有升降機",
     // -------------------------------------------------------- documents

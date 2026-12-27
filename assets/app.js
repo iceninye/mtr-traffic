@@ -56,7 +56,7 @@ const GAP_SHOW_SEC = 60
 const PICK_GONE_MS = 8_000
 // Displayed headway (rounded to 1 decimal) at or under 4.0 min is busy.
 const BUSY_HEADWAY_MIN = 4.0
-const BUILD = { version: "0.9.2", commit: "dev" }
+const BUILD = { version: "0.9.3", commit: "dev" }
 
 const COLORS = { UP: "var(--up)", DOWN: "var(--down)" }
 
@@ -480,6 +480,8 @@ function loadAllStationsInfo() {
   return allStationsInfoPromise
 }
 
+const LANDMARK_CAT_MAP = { b: "building", s: "site", r: "street", t: "transport" }
+
 function expandAllLineInfo(code) {
   const raw = allStationsInfo?.stations?.[code]
   if (!raw) return null
@@ -488,12 +490,23 @@ function expandAllLineInfo(code) {
     const meta = catalog[k] ?? { g: k.slice(0, 2), cat: k.slice(0, 2), zh: k }
     return { k, g: meta.g, cat: meta.cat, zh: meta.zh, exitsZh: exitsZh ?? null }
   })
+  const exits = (raw.exits ?? []).map((ex) => {
+    if (!Array.isArray(ex.landmarks) || !ex.landmarks.length) return ex
+    const landmarks = ex.landmarks.map((lm) => {
+      if (!Array.isArray(lm)) return lm
+      const [n, c, m, en] = lm
+      return en
+        ? { n, c: LANDMARK_CAT_MAP[c] ?? c, m, en }
+        : { n, c: LANDMARK_CAT_MAP[c] ?? c, m }
+    })
+    return { ...ex, landmarks }
+  })
   return {
     id: raw.id ?? null,
     links: raw.links ?? null,
     facilities,
     paidAreaLift: Boolean(raw.paidAreaLift),
-    exits: raw.exits ?? [],
+    exits,
     lightRail: raw.lightRail ?? [],
     mtrBus: raw.mtrBus ?? [],
   }

@@ -472,16 +472,45 @@ export function createStationCard({ host, strings, name, nameEn, order, estimate
     return `${blocks.join("")}${paid}${snapshot ? `<p class="sc-note">${escapeHtml(snapshot)}</p>` : ""}`
   }
 
+  // Compact inline wheelchair/accessibility icon for exit channel badges.
+  const ACCESS_ICON_SVG =
+    '<svg class="sc-badge-ico" viewBox="0 0 16 16" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">' +
+    '<circle cx="9.2" cy="2.6" r="1.2" fill="currentColor" stroke="none"/>' +
+    '<path d="M8.5 5.3v3.8h3.3l1.1 3.4"/>' +
+    '<path d="M6.4 6.6a3.4 3.4 0 1 0 3.7 4.7"/>' +
+    "</svg>"
+
   function badgesHtml(accessible) {
     const t = s()
     const list = BADGE_KEYS.filter((key) => (accessible ?? []).includes(key))
     if (!list.length) return ""
-    return `<span class="sc-badges">${list.map((key) => `<span class="sc-badge">${escapeHtml(t.cardBadge[key])}</span>`).join("")}</span>`
+    return `<span class="sc-badges">${list.map((key) => {
+      const label = t.cardBadge[key]
+      const desc = t.cardBadgeDesc?.[key] ?? label
+      return `<span class="sc-badge" data-kind="${escapeHtml(key)}" title="${escapeHtml(desc)}" aria-label="${escapeHtml(desc)}">${ACCESS_ICON_SVG}<span>${escapeHtml(label)}</span></span>`
+    }).join("")}</span>`
+  }
+
+  function exitPreviewText(exit) {
+    if (exit.name && exit.name !== `${exit.id} 出口`) {
+      return { kind: "name", text: exit.name }
+    }
+    const lms = exit.landmarks ?? []
+    if (!lms.length) return null
+    const preferred = lms.filter((l) => l.c === "building" || l.c === "site")
+    const ordered = preferred.length ? [...preferred, ...lms.filter((l) => l.c !== "building" && l.c !== "site")] : lms
+    const picks = []
+    for (const l of ordered) {
+      if (l?.n && !picks.includes(l.n)) {
+        picks.push(l.n)
+        if (picks.length >= 2) break
+      }
+    }
+    return picks.length ? { kind: "preview", text: picks.join(" · ") } : null
   }
 
   function landmarksHtml(exit) {
     const t = s()
-    if (exit.src !== "osm") return `<p class="sc-nolm">${escapeHtml(t.cardExitNoCoord)}</p>`
     const rows = (exit.landmarks ?? []).map((landmark) => {
       const catText = t.cardLandmarkCat?.[landmark.c]
       const cat = catText ? `<b class="sc-lm-cat">${escapeHtml(catText)}</b>` : ""
@@ -497,18 +526,33 @@ export function createStationCard({ host, strings, name, nameEn, order, estimate
     const exits = info?.exits ?? []
     if (!exits.length) return `<p class="sc-none">${escapeHtml(t.cardExitsNone)}</p>`
     const hasLandmarks = exits.some((e) => (e.landmarks ?? []).length > 0)
+    if (!hasLandmarks) {
+      const cells = exits.map((exit) => {
+        const badge = exitBadgeHtml(exit.id, t.cardExitLabel(exit.id), escapeHtml)
+        const label = exit.name && exit.name !== `${exit.id} 出口`
+          ? `<span class="sc-exit-name">${escapeHtml(exit.name)}</span>`
+          : ""
+        const acc = badgesHtml(exit.accessible)
+        return `<li class="sc-exit-cell" data-exit="${escapeHtml(exit.id)}"><div class="sc-exit-cell-head">${badge}${label}</div>${acc}</li>`
+      })
+      return `<ul class="sc-exit-grid">${cells.join("")}</ul><p class="sc-note">${escapeHtml(t.cardExitNote)}</p>`
+    }
     const rows = exits.map((exit, index) => {
       const panelId = `sc-lm-${index}`
-      const label = exit.name && exit.name !== `${exit.id} 出口` ? `<span class="sc-exit-name">${escapeHtml(exit.name)}</span>` : ""
+      const preview = exitPreviewText(exit)
+      const label = preview
+        ? `<span class="${preview.kind === "name" ? "sc-exit-name" : "sc-exit-preview"}">${escapeHtml(preview.text)}</span>`
+        : ""
       const badge = exitBadgeHtml(exit.id, t.cardExitLabel(exit.id), escapeHtml)
       const lm = landmarksHtml(exit)
       const searchBlob = normalizeQuery(
         `${exit.id} ${exit.name ?? ""} ${exit.nameEn ?? ""} ${(exit.landmarks ?? []).map((l) => `${l.n} ${l.en ?? ""}`).join(" ")}`,
       )
       if (!lm) {
+        const emptyHint = `<span class="sc-exit-empty">${escapeHtml(exit.src !== "osm" ? t.cardExitNoCoordShort : t.cardExitLandmarksNoneShort)}</span>`
         return (
           `<li class="sc-exit-item" data-exit="${escapeHtml(exit.id)}" data-search="${escapeHtml(searchBlob)}">` +
-          `<div class="sc-exit-head">${badge}${label}${badgesHtml(exit.accessible)}</div>` +
+          `<div class="sc-exit-head sc-exit-head-compact">${badge}${label || emptyHint}${badgesHtml(exit.accessible)}</div>` +
           `</li>`
         )
       }
@@ -521,10 +565,8 @@ export function createStationCard({ host, strings, name, nameEn, order, estimate
       )
     })
     return (
-      (hasLandmarks
-        ? `<input type="search" class="sc-filter" aria-label="${escapeHtml(t.cardExitsFilterLabel)}" placeholder="${escapeHtml(t.cardExitsFilterPlaceholder)}" autocomplete="off">` +
-          `<p class="sc-filter-none" hidden>${escapeHtml(t.cardExitsFilterNone)}</p>`
-        : "") +
+      `<input type="search" class="sc-filter" aria-label="${escapeHtml(t.cardExitsFilterLabel)}" placeholder="${escapeHtml(t.cardExitsFilterPlaceholder)}" autocomplete="off">` +
+      `<p class="sc-filter-none" hidden>${escapeHtml(t.cardExitsFilterNone)}</p>` +
       `<ul class="sc-exit-list">${rows.join("")}</ul>` +
       `<p class="sc-note">${escapeHtml(t.cardExitNote)}</p>`
     )
@@ -617,6 +659,8 @@ export function createStationCard({ host, strings, name, nameEn, order, estimate
       ? `<span class="sc-single-plat">${escapeHtml(t.singlePlatform)}</span>`
       : ""
     const hasExits = Boolean(info?.exits?.length)
+    const hasExitLandmarks = hasExits && info.exits.some((e) => (e.landmarks ?? []).length > 0)
+    const exitsTitle = hasExitLandmarks ? t.cardExitsTitle : t.cardExitsTitleNoLm
     const hasFac = Boolean(info?.facilities?.length)
     return (
       `<div class="scard-head" data-ink="${aaPal.darkInk ? "dark" : "light"}">` +
@@ -629,7 +673,7 @@ export function createStationCard({ host, strings, name, nameEn, order, estimate
       `<section class="sc-trains"><h3>${escapeHtml(t.cardTrainsTitle)}</h3><div class="scard-trains"></div></section>` +
       platformsHtml(code, platforms) +
       fareSectionHtml(code) +
-      (hasExits ? `<section class="sc-exits"><h3>${escapeHtml(t.cardExitsTitle)}</h3>${exitsHtml(info)}</section>` : "") +
+      (hasExits ? `<section class="sc-exits"><h3>${escapeHtml(exitsTitle)}</h3>${exitsHtml(info)}</section>` : "") +
       (hasFac ? `<section class="sc-fac"><h3>${escapeHtml(t.cardFacilities)}</h3>${facilitiesHtml(info)}</section>` : "") +
       documentsHtml(info) +
       sourcesHtml() +
