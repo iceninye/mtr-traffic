@@ -20,7 +20,7 @@ import { createProxyFetch } from "../lib/mtr-proxy.js"
 import { STRINGS } from "./strings.js"
 import { LINE_KEY, THEME_KEY, escapeHtml, nextTheme, prefersDarkMode, readPref, resolveLineCode, resolveTheme, sortByDue, writePref } from "./helpers.js"
 import { ownReadings } from "./own-readings.js"
-import { STATION_COLORS, capsuleColor, contrastRatio } from "./station-colors.js"
+import { capsuleColor, contrastRatio, stationColor } from "./station-colors.js"
 import { LINE_COMPACT, LINE_SHORT, PAD_BOTTOM, PAD_TOP, TRACK_DN_X, TRACK_UP_X, computeLineLayout, interchangesFor, linePalette } from "./line-meta.js"
 import { createStationCard } from "./station-card.js"
 import { createWeather } from "./weather.js"
@@ -56,7 +56,7 @@ const GAP_SHOW_SEC = 60
 const PICK_GONE_MS = 8_000
 // Displayed headway (rounded to 1 decimal) at or under 4.0 min is busy.
 const BUSY_HEADWAY_MIN = 4.0
-const BUILD = { version: "0.9.0", commit: "dev" }
+const BUILD = { version: "0.9.1", commit: "dev" }
 
 const COLORS = { UP: "var(--up)", DOWN: "var(--down)" }
 
@@ -467,9 +467,36 @@ async function fetchJson(url) {
   return response.json()
 }
 
+let allStationsInfo = null
+let allStationsInfoPromise = null
+
 function loadStationsInfo() {
   stationsInfoPromise ??= fetchJson("data/tml-stations-info.json").catch(() => null)
   return stationsInfoPromise
+}
+
+function loadAllStationsInfo() {
+  allStationsInfoPromise ??= fetchJson("data/stations-info.json").catch(() => null)
+  return allStationsInfoPromise
+}
+
+function expandAllLineInfo(code) {
+  const raw = allStationsInfo?.stations?.[code]
+  if (!raw) return null
+  const catalog = allStationsInfo.catalog ?? {}
+  const facilities = (raw.facilities ?? []).map(([k, exitsZh]) => {
+    const meta = catalog[k] ?? { g: k.slice(0, 2), cat: k.slice(0, 2), zh: k }
+    return { k, g: meta.g, cat: meta.cat, zh: meta.zh, exitsZh: exitsZh ?? null }
+  })
+  return {
+    id: raw.id ?? null,
+    links: raw.links ?? null,
+    facilities,
+    paidAreaLift: Boolean(raw.paidAreaLift),
+    exits: raw.exits ?? [],
+    lightRail: raw.lightRail ?? [],
+    mtrBus: raw.mtrBus ?? [],
+  }
 }
 
 function boardsByStation() {
@@ -481,11 +508,22 @@ function boardsByStation() {
 function cardPayload(code) {
   const board = boardsByStation().get(code)
   const now = viewNow()
-  const tmlInfo = currentLine === "TML" ? (stationsInfo?.stations?.[code] ?? null) : null
+  const platforms = allStationsInfo?.stations?.[code]?.platforms?.[currentLine] ?? null
+  if (currentLine === "TML") {
+    return {
+      info: stationsInfo?.stations?.[code] ?? expandAllLineInfo(code),
+      meta: stationsInfo?.meta ?? allStationsInfo?.meta ?? null,
+      fares: stationsInfo?.fares ?? allStationsInfo?.fares?.TML ?? null,
+      platforms,
+      up: boardTrains(board, "UP", now),
+      down: boardTrains(board, "DOWN", now),
+    }
+  }
   return {
-    info: tmlInfo,
-    meta: currentLine === "TML" ? (stationsInfo?.meta ?? null) : null,
-    fares: currentLine === "TML" ? (stationsInfo?.fares ?? null) : null,
+    info: expandAllLineInfo(code),
+    meta: allStationsInfo?.meta ?? null,
+    fares: allStationsInfo?.fares?.[currentLine] ?? null,
+    platforms,
     up: boardTrains(board, "UP", now),
     down: boardTrains(board, "DOWN", now),
   }
@@ -495,9 +533,16 @@ async function openStationCard(code) {
   if (!card || !code) return
   syncOpenRow(code)
   card.open(code, cardPayload(code))
-  if (currentLine === "TML" && stationsInfo === null) {
+  const needTml = currentLine === "TML" && stationsInfo === null
+  const needAll = allStationsInfo === null
+  if (needTml || needAll) {
     const gen = switchGen
-    stationsInfo = await loadStationsInfo()
+    const [tmlRes, allRes] = await Promise.all([
+      needTml ? loadStationsInfo() : Promise.resolve(stationsInfo),
+      needAll ? loadAllStationsInfo() : Promise.resolve(allStationsInfo),
+    ])
+    if (needTml) stationsInfo = tmlRes
+    if (needAll) allStationsInfo = allRes
     if (gen === switchGen && card.isOpen() && card.code() === code) card.open(code, cardPayload(code))
   }
 }
@@ -912,7 +957,7 @@ function applyStationColors() {
   const dark = effectiveTheme() === "dark"
   const fallbackBg = lineConfig?.meta?.color ?? "#9a3b26"
   for (const group of els.svg.querySelectorAll(".dg-row")) {
-    const color = STATION_COLORS[group.dataset.code]
+    const color = stationColor(group.dataset.code)
     group.style.setProperty("--sc", capsuleColor(color ? color.bg : fallbackBg, dark))
   }
 }
@@ -952,7 +997,7 @@ function buildDiagram() {
     make("rect", { x: dnColX, y: 6, width: COL_W, height: height - 12, rx: 8, class: "dg-col down" }),
   )
 
-  // Hop distance and tunnel annotations.
+  // Hop distance and tunnel annotations (kept clear of branch capsules and row bands).
   for (const edge of layout.edges) {
     if (edge.isBranch) continue
     const y0 = stationY.get(edge.from)
@@ -962,9 +1007,10 @@ function buildDiagram() {
     const mid = crossedBranch ? (crossedBranch.y + y1) / 2 : (y0 + y1) / 2
     const labelX = crossedBranch || layout.besideSet.has(edge.from) || layout.besideSet.has(edge.to) ? 126 : 84
     if (Math.abs(y1 - y0) >= 48 && !(layout.parallelSet.size > 0 && layout.besideSet.has(edge.to))) {
-      base.append(make("text", { x: labelX, y: mid, class: "dg-hop" }, s.hopLabel(edge.km)))
       const tName = tunnelName(edge.from, edge.to)
-      if (tName) base.append(make("text", { x: labelX, y: mid + 15, class: "dg-tunnel-label" }, tName))
+      const hopY = tName ? mid - 7 : mid
+      base.append(make("text", { x: labelX, y: hopY, class: "dg-hop" }, s.hopLabel(edge.km)))
+      if (tName) base.append(make("text", { x: labelX, y: mid + 8, class: "dg-tunnel-label" }, tName))
     } else if (tunnelName(edge.from, edge.to)) {
       base.append(make("text", { x: labelX, y: mid, class: "dg-tunnel-label" }, tunnelName(edge.from, edge.to)))
     }
@@ -1000,6 +1046,7 @@ function buildDiagram() {
   }
 
   const rows = make("g")
+  const pendingBadges = []
   for (const row of layout.rows) {
     const { code, y, capsuleX, capsuleW, nameX, hasParallelBeside } = row
     const group = make("g", {
@@ -1017,29 +1064,58 @@ function buildDiagram() {
 
     const primary = network.name(code, LANG)
     const secondary = network.name(code, "en")
+    const nameNode = make("text", { x: nameX, y: y - 6, class: "dg-name" }, primary)
+    const enNode = make("text", { x: nameX, y: y + 13, class: "dg-name-2" }, secondary)
+    group.append(nameNode, enNode)
+
     group.append(
-      make("text", { x: nameX, y: y - 5, class: "dg-name" }, primary),
-      make("text", { x: nameX, y: y + 11, class: "dg-name-2" }, secondary),
+      make("text", { x: upColX + COL_W / 2, y: y + 1, class: "dg-ttnt" }),
+      make("text", { x: dnColX + COL_W / 2, y: y + 1, class: "dg-ttnt" }),
+      make("text", { x: upColX + COL_W / 2, y: y + 15, class: "dg-short-tag" }),
+      make("text", { x: dnColX + COL_W / 2, y: y + 15, class: "dg-short-tag" }),
     )
+    shortTags.set(code, [...group.querySelectorAll(".dg-short-tag")])
+    rows.append(group)
+    pendingBadges.push({ group, row, nameNode, enNode, nameX, y })
+  }
 
-    let tagCursor = nameX + approxWidth(primary, 15.2) + 5
-    const tagY = y - 5
-    const maxTagX = upColX - 6
+  els.svg.append(base, rows, make("g", { id: "train-layer" }))
 
-    // Single-platform terminus badge (KTL WHA, TKL POA, DRL SUN/DIS).
+  // First shrink long names or hop labels against each element's own x coordinate.
+  for (const node of els.svg.querySelectorAll(".dg-name, .dg-name-2, .dg-hop, .dg-tunnel-label")) {
+    const startX = Number(node.getAttribute("x") ?? 84)
+    const room = Math.max(24, upColX - 8 - startX)
+    const textWidth = node.getComputedTextLength()
+    if (textWidth > room) {
+      const size = parseFloat(getComputedStyle(node).fontSize)
+      node.style.fontSize = `${Math.max(8.5, Math.floor(size * (room / textWidth) * 10) / 10)}px`
+      if (node.getComputedTextLength() > room) node.setAttribute("textLength", String(room))
+      if (node.getComputedTextLength() > room) node.setAttribute("lengthAdjust", "spacingAndGlyphs")
+    }
+  }
+
+  // Place single-platform badges, interchange pills, and dotted guides using
+  // exact measured SVG text widths so nothing ever overlaps.
+  const maxTagX = upColX - 6
+  for (const { group, row, nameNode, enNode, nameX, y } of pendingBadges) {
+    const { code } = row
+    const tagY = y - 6
+    const nameW = Math.ceil(nameNode.getComputedTextLength())
+    const enW = Math.ceil(enNode.getComputedTextLength())
+    let tagCursor = nameX + nameW + 6
+
     if (lineConfig?.termini?.[code]?.platforms === 1) {
       const pLabel = s.singlePlatform
-      const pw = 34
+      const pw = 38
       if (tagCursor + pw <= maxTagX) {
         group.append(
-          make("rect", { x: tagCursor, y: tagY - 7, width: pw, height: 14, rx: 4, class: "dg-plat-badge" }),
+          make("rect", { x: tagCursor, y: tagY - 7.5, width: pw, height: 15, rx: 4, class: "dg-plat-badge" }),
           make("text", { x: tagCursor + pw / 2, y: tagY + 0.5, class: "dg-plat-badge-text" }, pLabel),
         )
         tagCursor += pw + 4
       }
     }
 
-    // Interchange tags beside the Chinese name (compact 2-char labels when 2+ tags).
     const xfers = interchangesFor(code, currentLine)
     const useCompact = xfers.length >= 2 || row.isBranch || row.hasParallelBeside
     for (const [line, color] of xfers) {
@@ -1054,35 +1130,13 @@ function buildDiagram() {
       tagCursor += pillW + 3
     }
 
-    const guideStart = Math.max(tagCursor + 6, nameX + Math.min(110, secondary.length * 6.0) + 8)
+    const guideStart = Math.max(tagCursor + 6, nameX + enW + 8)
     const guideEnd = upColX - 8
     if (guideEnd - guideStart >= 16) {
       group.append(make("line", { x1: guideStart, y1: y, x2: guideEnd, y2: y, class: "dg-row-guide" }))
     }
-
-    group.append(
-      make("text", { x: upColX + COL_W / 2, y: y + 1, class: "dg-ttnt" }),
-      make("text", { x: dnColX + COL_W / 2, y: y + 1, class: "dg-ttnt" }),
-      make("text", { x: upColX + COL_W / 2, y: y + 15, class: "dg-short-tag" }),
-      make("text", { x: dnColX + COL_W / 2, y: y + 15, class: "dg-short-tag" }),
-    )
-    shortTags.set(code, [...group.querySelectorAll(".dg-short-tag")])
-    rows.append(group)
   }
 
-  els.svg.append(base, rows, make("g", { id: "train-layer" }))
-  // Shrink long names or hop labels against each element's own x coordinate.
-  for (const node of els.svg.querySelectorAll(".dg-name, .dg-name-2, .dg-hop, .dg-tunnel-label")) {
-    const startX = Number(node.getAttribute("x") ?? 84)
-    const room = Math.max(24, upColX - 8 - startX)
-    const textWidth = node.getComputedTextLength()
-    if (textWidth > room) {
-      const size = parseFloat(getComputedStyle(node).fontSize)
-      node.style.fontSize = `${Math.max(8.5, Math.floor(size * (room / textWidth) * 10) / 10)}px`
-      if (node.getComputedTextLength() > room) node.setAttribute("textLength", String(room))
-      if (node.getComputedTextLength() > room) node.setAttribute("lengthAdjust", "spacingAndGlyphs")
-    }
-  }
   trainNodes = new Map()
   applyStationColors()
   syncOpenRow(card?.code() ?? null)

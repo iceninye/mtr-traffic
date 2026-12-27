@@ -464,7 +464,7 @@ svg.diagram {
    colour. The ring is not decoration: 27 arbitrary brand colours cannot all
    clear 3:1 as a fill on their own, while --text measures 16.68 (dark) and
    15.19 (light) against the page, so every capsule shape stays readable. */
-.dg-station { fill: var(--sc, #f7fbff); fill-opacity: 0.7; stroke: var(--text); stroke-width: 1.6; }
+.dg-station { fill: var(--sc, #f7fbff); fill-opacity: 0.72; stroke: var(--text); stroke-width: 1.7; }
 
 
 .dg-name {
@@ -476,7 +476,7 @@ svg.diagram {
 }
 
 .dg-name-2 {
-  font-size: 10.5px;
+  font-size: 11px;
   fill: var(--muted);
   dominant-baseline: middle;
   pointer-events: none;
@@ -493,9 +493,9 @@ svg.diagram {
 }
 
 .dg-hop {
-  font-size: 10px;
+  font-size: 10.5px;
   fill: var(--muted);
-  opacity: 0.8;
+  opacity: 1;
   dominant-baseline: middle;
   font-variant-numeric: tabular-nums;
   pointer-events: none;
@@ -526,10 +526,11 @@ svg.diagram {
 .diagram[data-src="board"] .dg-ttnt[data-tone="next"] { fill: var(--good-ink); }
 .diagram[data-pick="1"] .dg-col { opacity: 0.16; }
 
-/* 短程車 under a picked train's last arrival: 10 px on y + 15, inside the
+/* 短程車 under a picked train's last arrival: 10.5 px on y + 15, inside the
    44 px row band, never on the next row. Muted, non-interactive. */
 .dg-short-tag {
-  font-size: 10px;
+  font-size: 10.5px;
+  font-weight: 600;
   fill: var(--muted);
   text-anchor: middle;
   dominant-baseline: middle;
@@ -1110,8 +1111,8 @@ svg.diagram {
 }
 .sc-exit-tile[data-len="2"] { font-size: 11px; }
 
-.sc-exit-head::after { content: "＋"; margin-left: auto; color: var(--muted); font-size: 12px; }
-.sc-exit-head[aria-expanded="true"]::after { content: "－"; }
+button.sc-exit-head::after { content: "＋"; margin-left: auto; color: var(--muted); font-size: 12px; }
+button.sc-exit-head[aria-expanded="true"]::after { content: "－"; }
 .sc-exit-head:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; border-radius: 4px; }
 
 .sc-exit-name { color: var(--text); font-weight: 600; font-size: 12.5px; }
@@ -1277,9 +1278,9 @@ body { -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; 
   pointer-events: none;
 }
 .dg-plat-badge-text {
-  font-size: 8.5px;
+  font-size: 9.5px;
   font-weight: 700;
-  fill: var(--muted);
+  fill: var(--text);
   text-anchor: middle;
   dominant-baseline: middle;
   pointer-events: none;
@@ -1318,5 +1319,27 @@ body { -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; 
 .sc-plat-tag.dual {
   color: var(--text);
   border-color: var(--muted);
+}
+.sc-plat-info {
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  font-size: 12.5px;
+  color: var(--text);
+}
+.sc-plat-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--edge);
+  background: var(--panel-2);
+}
+.sc-plat-note {
+  margin: 6px 0 0;
+  font-size: 11.5px;
+  color: var(--muted);
 }
 

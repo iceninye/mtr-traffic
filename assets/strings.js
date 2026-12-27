@@ -137,6 +137,10 @@ export const STRINGS = {
     cardMtrBusCount: (n) => `${n} 條路綫`,
     cardTrainsTitle: "近期班次",
     cardTrainsNone: "暫無班次資料",
+    cardPlatTitle: "月台資訊",
+    cardPlatNum: (p) => `${p} 號月台`,
+    cardPlatSingleTurn: "單月台折返",
+    cardPlatDualSide: "雙側月台（兩側開門）",
     cardTo: (dest) => `往 ${dest}`,
     cardMinutes: (n) => `${n} 分`,
     // --------------------------------------------------- journey & fare card

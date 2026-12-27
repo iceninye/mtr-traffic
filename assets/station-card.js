@@ -14,7 +14,9 @@
 // keeps a tap on a link from being lost to a replaced node.
 
 import {
+  ALL_STATION_COLORS,
   STATION_COLORS,
+  cardHeaderPalette,
   contrastRatio,
   hexToRgb,
   hslToRgb,
@@ -201,8 +203,36 @@ export function exitBadgeHtml(exitId, ariaLabel, escape = defaultEscape) {
   )
 }
 
-// Look up the symmetric public fare tuple between any two TML stations from
-// data/tml-stations-info.json's upper-triangle fares matrix.
+const aaMosaicCache = new Map()
+function mosaicDataUriFromPalette(key, palette) {
+  let uri = aaMosaicCache.get(key)
+  if (!uri) {
+    const tiles = mosaicTiles(key)
+    const rects = []
+    for (let i = 0; i < tiles.length; i += 1) {
+      const role = tiles[i]
+      if (role === "primary") continue
+      const x = (i % 16) * 12
+      const y = Math.floor(i / 16) * 12
+      rects.push(`<rect x="${x}" y="${y}" width="12" height="12" fill="${palette[role]}"/>`)
+    }
+    const lines = []
+    for (let x = 0.5; x < 192; x += 12) lines.push(`M${x} 0V60`)
+    for (let y = 0.5; y < 60; y += 12) lines.push(`M0 ${y}H192`)
+    const svg =
+      `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 192 60" width="192" height="60">` +
+      `<rect width="192" height="60" fill="${palette.primary}"/>` +
+      rects.join("") +
+      `<path d="${lines.join("")}" stroke="${palette.grout}" stroke-width="1" fill="none"/>` +
+      `</svg>`
+    uri = `url("data:image/svg+xml,${encodeURIComponent(svg)}")`
+    aaMosaicCache.set(key, uri)
+  }
+  return uri
+}
+
+// Look up the symmetric public fare tuple between any two stations from an
+// upper-triangle fares matrix (7-column heavy rail OR 4-column Airport Express).
 export function lookupFare(fares, fromCode, toCode) {
   const order = fares?.order
   if (!Array.isArray(order) || !fromCode || !toCode || fromCode === toCode) return null
@@ -211,16 +241,29 @@ export function lookupFare(fares, fromCode, toCode) {
   if (i < 0 || j < 0 || i === j) return null
   const [lo, hi] = i < j ? [i, j] : [j, i]
   const row = fares?.matrix?.[lo]?.[hi - lo - 1]
-  if (!Array.isArray(row) || row.length < 7) return null
-  return {
-    octAdult: row[0],
-    octChild: row[1],
-    octStudent: row[2],
-    octJoyYou: row[3],
-    octElderlyPwd: row[4],
-    singleAdult: row[5],
-    singleConcession: row[6],
+  if (!Array.isArray(row)) return null
+  if (row.length >= 7) {
+    return {
+      kind: "heavy",
+      octAdult: row[0],
+      octChild: row[1],
+      octStudent: row[2],
+      octJoyYou: row[3],
+      octElderlyPwd: row[4],
+      singleAdult: row[5],
+      singleConcession: row[6],
+    }
   }
+  if (row.length === 4) {
+    return {
+      kind: "ael",
+      octAdult: row[0],
+      octChild: row[1],
+      singleAdult: row[2],
+      singleChild: row[3],
+    }
+  }
+  return null
 }
 
 export function adjacentStations(order, code) {
@@ -349,23 +392,32 @@ export function createStationCard({ host, strings, name, nameEn, order, estimate
     }
     const journey = pills.length ? `<div class="sc-journey">${pills.join("")}</div>` : ""
     if (!fare) return journey
-    const stdLabel = fare.octStudent === fare.octChild
-      ? `${t.cardFareOctopus} · ${t.cardFareStudent}／${t.cardFareChild}`
-      : `${t.cardFareOctopus} · ${t.cardFareStudent} / ${t.cardFareChild}`
-    const stdVal = fare.octStudent === fare.octChild
-      ? t.cardFareDollar(fare.octStudent)
-      : `${t.cardFareDollar(fare.octStudent)} / ${t.cardFareDollar(fare.octChild)}`
-    const cells = [
-      [`${t.cardFareOctopus} · ${t.cardFareAdult}`, t.cardFareDollar(fare.octAdult)],
-      [stdLabel, stdVal],
-      [t.cardFareJoyYou, t.cardFareDollar(fare.octJoyYou)],
-      [`${t.cardFareOctopus} · ${t.cardFareElderlyPwd}`, t.cardFareDollar(fare.octElderlyPwd)],
-      [`${t.cardFareSingle} · ${t.cardFareAdult}`, t.cardFareDollar(fare.singleAdult)],
-      [`${t.cardFareSingle} · ${t.cardFareConcession}`, t.cardFareDollar(fare.singleConcession)],
-    ]
+    const cells = fare.kind === "ael"
+      ? [
+          [`${t.cardFareOctopus} · ${t.cardFareAdult}`, t.cardFareDollar(fare.octAdult)],
+          [`${t.cardFareOctopus} · ${t.cardFareChild}`, t.cardFareDollar(fare.octChild)],
+          [`${t.cardFareSingle} · ${t.cardFareAdult}`, t.cardFareDollar(fare.singleAdult)],
+          [`${t.cardFareSingle} · ${t.cardFareChild}`, t.cardFareDollar(fare.singleChild)],
+        ]
+      : [
+          [`${t.cardFareOctopus} · ${t.cardFareAdult}`, t.cardFareDollar(fare.octAdult)],
+          [
+            fare.octStudent === fare.octChild
+              ? `${t.cardFareOctopus} · ${t.cardFareStudent}／${t.cardFareChild}`
+              : `${t.cardFareOctopus} · ${t.cardFareStudent} / ${t.cardFareChild}`,
+            fare.octStudent === fare.octChild
+              ? t.cardFareDollar(fare.octStudent)
+              : `${t.cardFareDollar(fare.octStudent)} / ${t.cardFareDollar(fare.octChild)}`,
+          ],
+          [t.cardFareJoyYou, t.cardFareDollar(fare.octJoyYou)],
+          [`${t.cardFareOctopus} · ${t.cardFareElderlyPwd}`, t.cardFareDollar(fare.octElderlyPwd)],
+          [`${t.cardFareSingle} · ${t.cardFareAdult}`, t.cardFareDollar(fare.singleAdult)],
+          [`${t.cardFareSingle} · ${t.cardFareConcession}`, t.cardFareDollar(fare.singleConcession)],
+        ]
+    const grid = cells
       .map(([label, val]) => `<div class="sc-fare-cell"><span>${escapeHtml(label)}</span><b>${escapeHtml(val)}</b></div>`)
       .join("")
-    return `${journey}<div class="sc-fare-grid">${cells}</div>`
+    return `${journey}<div class="sc-fare-grid">${grid}</div>`
   }
 
   function fareSectionHtml(code) {
@@ -436,7 +488,7 @@ export function createStationCard({ host, strings, name, nameEn, order, estimate
       const en = landmark.en ? `<i>${escapeHtml(landmark.en)}</i>` : ""
       return `<li>${cat}<span>${escapeHtml(landmark.n)}</span>${en}<em>${escapeHtml(t.cardDist(landmark.m))}</em></li>`
     })
-    if (!rows.length) return `<p class="sc-nolm">${escapeHtml(t.cardExitLandmarksNone)}</p>`
+    if (!rows.length) return ""
     return `<ul class="sc-landmarks">${rows.join("")}</ul>`
   }
 
@@ -444,26 +496,66 @@ export function createStationCard({ host, strings, name, nameEn, order, estimate
     const t = s()
     const exits = info?.exits ?? []
     if (!exits.length) return `<p class="sc-none">${escapeHtml(t.cardExitsNone)}</p>`
+    const hasLandmarks = exits.some((e) => (e.landmarks ?? []).length > 0)
     const rows = exits.map((exit, index) => {
       const panelId = `sc-lm-${index}`
       const label = exit.name && exit.name !== `${exit.id} 出口` ? `<span class="sc-exit-name">${escapeHtml(exit.name)}</span>` : ""
       const badge = exitBadgeHtml(exit.id, t.cardExitLabel(exit.id), escapeHtml)
+      const lm = landmarksHtml(exit)
       const searchBlob = normalizeQuery(
         `${exit.id} ${exit.name ?? ""} ${exit.nameEn ?? ""} ${(exit.landmarks ?? []).map((l) => `${l.n} ${l.en ?? ""}`).join(" ")}`,
       )
+      if (!lm) {
+        return (
+          `<li class="sc-exit-item" data-exit="${escapeHtml(exit.id)}" data-search="${escapeHtml(searchBlob)}">` +
+          `<div class="sc-exit-head">${badge}${label}${badgesHtml(exit.accessible)}</div>` +
+          `</li>`
+        )
+      }
       return (
         `<li class="sc-exit-item" data-exit="${escapeHtml(exit.id)}" data-search="${escapeHtml(searchBlob)}">` +
         `<button type="button" class="sc-exit-head" aria-expanded="false" aria-controls="${panelId}">` +
         `${badge}${label}${badgesHtml(exit.accessible)}</button>` +
-        `<div class="sc-exit-panel" id="${panelId}" hidden>${landmarksHtml(exit)}</div>` +
+        `<div class="sc-exit-panel" id="${panelId}" hidden>${lm}</div>` +
         `</li>`
       )
     })
     return (
-      `<input type="search" class="sc-filter" aria-label="${escapeHtml(t.cardExitsFilterLabel)}" placeholder="${escapeHtml(t.cardExitsFilterPlaceholder)}" autocomplete="off">` +
-      `<p class="sc-filter-none" hidden>${escapeHtml(t.cardExitsFilterNone)}</p>` +
+      (hasLandmarks
+        ? `<input type="search" class="sc-filter" aria-label="${escapeHtml(t.cardExitsFilterLabel)}" placeholder="${escapeHtml(t.cardExitsFilterPlaceholder)}" autocomplete="off">` +
+          `<p class="sc-filter-none" hidden>${escapeHtml(t.cardExitsFilterNone)}</p>`
+        : "") +
       `<ul class="sc-exit-list">${rows.join("")}</ul>` +
       `<p class="sc-note">${escapeHtml(t.cardExitNote)}</p>`
+    )
+  }
+
+  function platformsHtml(code, platforms) {
+    if (!platforms) return ""
+    const t = s()
+    const labels = typeof dirLabels === "function" ? dirLabels() : null
+    const rows = []
+    let hasDual = false
+    for (const [dir, , fallbackKey] of DIRS) {
+      const list = platforms[dir] ?? []
+      if (!list.length) continue
+      if (list.some((p) => String(p).includes("/"))) hasDual = true
+      const dirLabel = labels?.[dir] ?? t[fallbackKey]
+      rows.push(
+        `<span class="sc-plat-row"><span class="sc-arrow" data-dir="${dir}" aria-hidden="true">${dir === "UP" ? "▲" : "▼"}</span>` +
+        `<span>${escapeHtml(dirLabel)}：<b>${escapeHtml(t.cardPlatNum(list.join(" / ")))}</b></span></span>`,
+      )
+    }
+    const termCfg = typeof termini === "function" ? termini(code) : null
+    const notes = []
+    if (termCfg?.platforms === 1) notes.push(t.cardPlatSingleTurn)
+    if (hasDual) notes.push(t.cardPlatDualSide)
+    if (!rows.length && !notes.length) return ""
+    return (
+      `<section class="sc-plats"><h3>${escapeHtml(t.cardPlatTitle)}</h3>` +
+      (rows.length ? `<p class="sc-plat-info">${rows.join("")}</p>` : "") +
+      (notes.length ? `<p class="sc-plat-note">${escapeHtml(notes.join(" · "))}</p>` : "") +
+      `</section>`
     )
   }
 
@@ -512,25 +604,22 @@ export function createStationCard({ host, strings, name, nameEn, order, estimate
     return `<p class="sc-src">${parts.join(" · ")}</p>`
   }
 
-  function shell(code, info) {
+  function shell(code, info, platforms) {
     const t = s()
-    const known = STATION_COLORS[code]
-    const colors = known ?? fallbackColors(typeof lineColor === "function" ? lineColor() : null)
-    const ink = known ? stationText(code) : colors.fg
-    const palette = known
-      ? mosaicPalette(code)
-      : { darkInk: relativeLuminance(ink) < 0.2 }
-    host.style.setProperty("--sc-bg", colors.bg)
-    host.style.setProperty("--sc-fg", ink)
-    if (known) host.style.setProperty("--sc-mosaic", mosaicDataUri(code))
-    else host.style.removeProperty("--sc-mosaic")
+    const fallbackBg = typeof lineColor === "function" ? lineColor() : "#4b5563"
+    const aaPal = cardHeaderPalette(code, fallbackBg)
+    const hasBg = Boolean(ALL_STATION_COLORS[code])
+    host.style.setProperty("--sc-bg", aaPal.primary)
+    host.style.setProperty("--sc-fg", aaPal.fg)
+    host.style.setProperty("--sc-mosaic", mosaicDataUriFromPalette(hasBg ? code : `${code}-${fallbackBg}`, aaPal))
     const termCfg = typeof termini === "function" ? termini(code) : null
     const singleTag = termCfg?.platforms === 1
       ? `<span class="sc-single-plat">${escapeHtml(t.singlePlatform)}</span>`
       : ""
-    const hasStatic = Boolean(info)
+    const hasExits = Boolean(info?.exits?.length)
+    const hasFac = Boolean(info?.facilities?.length)
     return (
-      `<div class="scard-head" data-ink="${palette.darkInk ? "dark" : "light"}">` +
+      `<div class="scard-head" data-ink="${aaPal.darkInk ? "dark" : "light"}">` +
       `<div class="scard-names"><b id="scard-title">${escapeHtml(name(code))}${singleTag}</b><span>${escapeHtml(nameEn(code))}</span></div>` +
       `<button type="button" class="btn sc-close" aria-label="${escapeHtml(t.cardClose)}">×</button>` +
       `</div>` +
@@ -538,9 +627,10 @@ export function createStationCard({ host, strings, name, nameEn, order, estimate
       `<div class="scard-body">` +
       transitHtml(code, info) +
       `<section class="sc-trains"><h3>${escapeHtml(t.cardTrainsTitle)}</h3><div class="scard-trains"></div></section>` +
+      platformsHtml(code, platforms) +
       fareSectionHtml(code) +
-      (hasStatic ? `<section class="sc-exits"><h3>${escapeHtml(t.cardExitsTitle)}</h3>${exitsHtml(info)}</section>` : "") +
-      (hasStatic ? `<section class="sc-fac"><h3>${escapeHtml(t.cardFacilities)}</h3>${facilitiesHtml(info)}</section>` : "") +
+      (hasExits ? `<section class="sc-exits"><h3>${escapeHtml(t.cardExitsTitle)}</h3>${exitsHtml(info)}</section>` : "") +
+      (hasFac ? `<section class="sc-fac"><h3>${escapeHtml(t.cardFacilities)}</h3>${facilitiesHtml(info)}</section>` : "") +
       documentsHtml(info) +
       sourcesHtml() +
       `</div>`
@@ -611,7 +701,7 @@ export function createStationCard({ host, strings, name, nameEn, order, estimate
     openFares = payload.fares ?? null
     host.hidden = false
     host.dataset.code = code
-    host.innerHTML = shell(code, payload.info ?? null)
+    host.innerHTML = shell(code, payload.info ?? null, payload.platforms ?? null)
     update(payload)
     if (wasClosed) host.querySelector(".sc-close")?.focus()
   }

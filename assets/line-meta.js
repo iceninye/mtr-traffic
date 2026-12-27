@@ -5,9 +5,9 @@
 import { THEME_BG, contrastRatio, hexToRgb, hslToRgb, rgbToHex, rgbToHsl } from "./station-colors.js"
 
 // Diagram layout constants shared between app.js and offline geometry tests.
-export const PAD_TOP = 34
-export const PAD_BOTTOM = 34
-export const MIN_GAP = 62
+export const PAD_TOP = 36
+export const PAD_BOTTOM = 40
+export const MIN_GAP = 72
 export const PX_PER_KM = 24
 export const TRACK_UP_X = 26
 export const TRACK_DN_X = 56
@@ -374,6 +374,14 @@ export function computeLineLayout(lineConfig, model, { racActive = false } = {})
     }
   }
 
+  const tunnelPairs = new Set()
+  for (const tun of lineConfig?.tunnels ?? []) {
+    if (tun?.from && tun?.to) {
+      tunnelPairs.add(`${tun.from}>${tun.to}`)
+      tunnelPairs.add(`${tun.to}>${tun.from}`)
+    }
+  }
+
   // Compute y positions for every row in visualOrder.
   const stationY = new Map()
   const stationTrackX = new Map()
@@ -384,28 +392,29 @@ export function computeLineLayout(lineConfig, model, { racActive = false } = {})
       const prev = visualOrder[i - 1]
       let gap = MIN_GAP
       if (parallelSet.has(code)) {
-        gap = 62
+        gap = MIN_GAP
       } else if (parallelBypass.size > 0 && besideSet.has(code)) {
         // Leave enough room for the S-bend out of UNI before FOT row.
-        gap = 70
+        gap = 74
       } else if (parallelBypass.size > 0 && parallelSet.has(prev)) {
         // Leave enough room for the S-bend back into SHT after RAC row.
-        gap = 70
+        gap = 74
       } else if (branchGroups.has(prev) && branchGroups.get(prev).junction === code) {
         const hopKm = model.hop(prev, code)?.km ?? 1.5
-        gap = Math.max(66, Math.min(104, hopKm * PX_PER_KM * 0.6))
+        gap = Math.max(74, Math.min(108, hopKm * PX_PER_KM * 0.6))
       } else if (branchGroups.has(code)) {
         gap = MIN_GAP
       } else if (trunkSet.has(prev) && trunkSet.has(code)) {
         const hopKm = model.hop(prev, code)?.km ?? Math.abs((model.km(code) ?? 0) - (model.km(prev) ?? 0))
         gap = Math.max(MIN_GAP, hopKm * PX_PER_KM)
+        if (tunnelPairs.has(`${prev}>${code}`)) gap = Math.max(gap, 86)
       } else {
-        // Find adjacent trunk distance when a Y-fork branch row sits between two trunk stations.
         let prevTrunk = null
         for (let k = i - 1; k >= 0; k -= 1) if (trunkSet.has(visualOrder[k])) { prevTrunk = visualOrder[k]; break }
         if (prevTrunk) {
           const hopKm = model.hop(prevTrunk, code)?.km ?? 1.5
           gap = Math.max(MIN_GAP, hopKm * PX_PER_KM * 0.65)
+          if (tunnelPairs.has(`${prevTrunk}>${code}`)) gap = Math.max(gap, 86)
         }
       }
       y += gap
