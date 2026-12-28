@@ -1111,23 +1111,61 @@ svg.diagram {
 }
 .sc-exit-tile[data-len="2"] { font-size: 11px; }
 
-button.sc-exit-head::after { content: "＋"; margin-left: auto; color: var(--muted); font-size: 12px; }
+div.sc-exit-head { cursor: default; }
+.sc-exit-head-compact { padding: 5px 0; }
+button.sc-exit-head::after { content: "＋"; margin-left: auto; color: var(--muted); font-size: 12px; flex: 0 0 auto; }
 button.sc-exit-head[aria-expanded="true"]::after { content: "－"; }
 .sc-exit-head:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; border-radius: 4px; }
 
-.sc-exit-name { color: var(--text); font-weight: 600; font-size: 12.5px; }
+.sc-exit-name { color: var(--text); font-weight: 600; font-size: 12.5px; min-width: 0; }
+.sc-exit-preview {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+  min-width: 0;
+  flex: 1 1 120px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sc-exit-empty { color: var(--muted); font-size: 11.5px; }
 
-.sc-badges { display: inline-flex; flex-wrap: wrap; gap: 4px; }
+.sc-exit-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(145px, 1fr));
+  gap: 6px;
+  margin: 0 0 8px;
+  padding: 0;
+  list-style: none;
+}
+.sc-exit-cell {
+  border: 1px solid var(--edge);
+  border-radius: 8px;
+  padding: 6px 8px;
+  background: var(--panel-2);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+.sc-exit-cell-head { display: flex; align-items: center; gap: 6px; min-width: 0; }
+
+.sc-badges { display: inline-flex; flex-wrap: wrap; gap: 4px; min-width: 0; }
 
 .sc-badge {
-  padding: 0 6px;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 6px;
   border: 1px solid var(--edge);
   border-radius: 4px;
   background: var(--panel-2);
-  font-size: 11.5px;
+  font-size: 11px;
+  line-height: 1.4;
   color: var(--text);
   white-space: nowrap;
 }
+.sc-badge-ico { flex: 0 0 auto; width: 11px; height: 11px; opacity: 0.85; }
 
 .sc-exit-panel { padding: 0 0 8px 14px; }
 .sc-exit-panel[hidden] { display: none; }

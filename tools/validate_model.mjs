@@ -1280,6 +1280,25 @@ check(contrastRatio("#ffffff", STATION_COLORS.MEF.bg) > 3 && contrastRatio("#fff
   check(aelFare?.kind === "ael" && aelFare.octAdult > 0 && aelFare.singleAdult > 0 && aelFare.singleChild > 0, "lookupFare AEL HOK-AIR returns 4-col fare")
   check(lookupFare(allInfoJson.fares.AEL, "HOK", "KOW") === null, "lookupFare AEL HOK-KOW returns null")
   check(lookupFare(allInfoJson.fares.EAL, "RAC", "ADM") === null, "lookupFare EAL RAC-ADM returns null")
+
+  // v0.9.3: unambiguous accessibility badge copy, full descriptions & dynamic exit titles.
+  const badgeKeys = ["lift", "ramp", "wheelchair-platform", "vertical-platform", "wheelchair-aid", "level"]
+  check(STRINGS.tc.cardBadge.level === "無障礙平路", "level badge must read 無障礙平路")
+  check(STRINGS.tc.cardBadge.ramp === "無障礙斜道", "ramp badge must read 無障礙斜道")
+  for (const key of badgeKeys) {
+    const label = STRINGS.tc.cardBadge?.[key]
+    const desc = STRINGS.tc.cardBadgeDesc?.[key]
+    check(typeof label === "string" && label.length > 0 && label !== "同一層", `cardBadge.${key} must be clear non-empty copy`)
+    check(typeof desc === "string" && desc.length >= 8, `cardBadgeDesc.${key} must provide a full accessible description`)
+  }
+  check(
+    typeof STRINGS.tc.cardExitsTitle === "string" &&
+      typeof STRINGS.tc.cardExitsTitleNoLm === "string" &&
+      STRINGS.tc.cardExitsTitle.length > 0 &&
+      STRINGS.tc.cardExitsTitleNoLm.length > 0 &&
+      STRINGS.tc.cardExitsTitle !== STRINGS.tc.cardExitsTitleNoLm,
+    "cardExitsTitle and cardExitsTitleNoLm must be distinct non-empty titles",
+  )
 }
 
 if (failed) process.exit(1)

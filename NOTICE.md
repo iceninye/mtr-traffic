@@ -74,22 +74,22 @@ MIT 授權全文見上游 repo 的 `LICENSE`。使用或再分發時請保留本
 
 ## 7. 出口資料與周邊地圖標籤（`data/tml-stations-info.json`、`data/stations-info.json`）
 
-`stations[code].exits[]` 由公開來源組成（其餘 9 綫只含 OpenStreetMap 出口節點，未涵蓋地政總署逐出口地標清單，絕不憑空估填）：
+`stations[code].exits[]` 由兩個公開來源組成（全港鐵 10 條重鐵綫 98 站均由 `build_station_info.py`／`build_all_stations_info.py` 採用同一條公開管線抽取，若某出口缺座標或附近無官方標籤則留空，絕不憑空估填）：
 
 ### 7.1 出口節點與座標 — OpenStreetMap（ODbL）
 
-- **來源**：OpenStreetMap，經 Overpass API（`https://overpass.kumi.systems/api/interpreter`、`https://overpass-api.de/api/interpreter`）或官方 OpenStreetMap API v0.6（`https://api.openstreetmap.org/api/0.6/map.json`）讀取 `railway=subway_entrance` 及相關出入口節點。
+- **來源**：OpenStreetMap，經 Overpass API（`https://overpass.kumi.systems/api/interpreter`、`https://overpass.private.coffee/api/interpreter`、`https://overpass-api.de/api/interpreter`）或官方 OpenStreetMap API v0.6（`https://api.openstreetmap.org/api/0.6/map.json`）讀取 `railway=subway_entrance`、`railway=train_station_entrance` 及相關出入口節點。
 - **授權**：Open Database License (ODbL) 1.0 — <https://www.openstreetmap.org/copyright>；**© OpenStreetMap contributors**。
 - 站卡顯示「出口資料來自 OpenStreetMap（© OpenStreetMap contributors）」。
 - 抓取日期記錄喺資料檔 `meta.osmSnapshot`。
 
-### 7.2 周邊建築／地標標籤 — 地政總署 Lands Department（屯馬綫）
+### 7.2 周邊建築／地標標籤 — 地政總署 Lands Department（全港鐵 98 站）
 
 - **來源**：地政總署 Map API — Vector Map Label API（`https://mapapi.hkmapservice.gov.hk/gs/api/v1.0.0/vt/label/hk/{lang}/WGS84/tile/{z}/{y}/{x}.pbf`），只讀取文字標籤；文件見 <https://portal.csdi.gov.hk/csdi-webpage/apidoc/VectorMapLabelAPI>。
 - **條款**：資料一線通／空間數據共享平台（CSDI Portal）使用條款 <https://portal.csdi.gov.hk/csdi-webpage/doc/TNC>（2026-12-11 核對）。條款要求：須清楚標示香港特別行政區政府及 CSDI Portal 為資料來源，並鳴謝政府及相關機構對資料及其一切副本嘅知識產權；Map API 另要求喺**地圖版面**標示 Lands Department 標誌及版權聲明 **「Map from Lands Department」**。
 - **本專案嘅做法**：本站**唔會繪製地圖**，只將標籤文字抽出並喺站卡逐項列出，因此冇「地圖版面」可以放標誌；站卡底部顯示「地圖資料由地政總署提供（Map from Lands Department）」。**如果日後改為渲染地圖，必須同時加上 Lands Department 標誌**，唔可以只靠文字署名。
 - **版權歸屬**：地政總署標籤資料嘅版權屬香港特別行政區政府／地政總署，**唔屬於本專案嘅 MIT 授權**；本專案只係按上述條款再分發其文字標籤。
-- 抓取日期記錄喺資料檔 `meta.landsdSnapshot`；舊域 `mapapi.geodata.gov.hk` 已公告 2027-03-15 退役，建置腳本使用現行域名。
+- 抓取日期記錄喺資料檔 `meta.landsdSnapshot`（全 98 站版 `data/stations-info.json` 亦以緊湊元組 `[名稱, 類別碼, 距離, 英文名?]` 儲存並於載入時還原）；舊域 `mapapi.geodata.gov.hk` 已公告 2027-03-15 退役，建置腳本使用現行域名。
 
 ### 7.3 出口 ↔ 無障礙設施對應
 
