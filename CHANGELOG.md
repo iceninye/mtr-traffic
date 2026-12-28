@@ -2,6 +2,42 @@
 
 所有重要改動都會記錄喺此檔。
 
+## [0.9.4] - 2026-12-28
+
+PR #18（`v0.9.3`／`mtr-traffic-shell-v19`）合併上線後，針對全量獨立體檢發現嘅 **全部 5 大項資料與導航問題** 進行根治，並升版至 **`v0.9.4`** / **`mtr-traffic-shell-v20`** 確保已安裝 PWA 自動更新快取與新資料。
+
+### P0-1：出口地標嚴格清洗、同站去重與共用站統一管線
+- `tools/build_station_info.py` 與 `tools/build_all_stations_info.py` 共用同一份 `NOISE_LANDMARK_RE`（修正為 `search()` 全字串過濾），剔除公廁、變電站／配電站／電站、泵房／抽水站／污水／渠務／配水庫／機房／電話機樓、垃圾收集站、休憩處／休憩花園／花槽／涼亭／避雨亭、辦事處／管理處／會所、停車場／單車停泊、`BLOCK [A-Z0-9]+` 及純括號標註（全 98 站剩餘雜訊 **`0`**）。
+- 統一兩支 builder 嘅 OSM 出口抽取管線（補回 `entrance=*` pass 1b 及 `stop_area` relation 歸屬邏輯），全 **27 個共用屯馬綫車站**於 `data/tml-stations-info.json` 與 `data/stations-info.json` 之間達致 **0 差異**（出口集合、來源、地標與接駁巴士完全一致；紅磡站 `HUH A1` 恢復為 `osm` 並帶 12 個地標）。
+- **數據規模**（100% 公開資料，零捏造）：
+  - `data/stations-info.json`（`366,865 bytes`）：**98/98 個車站**、**571/581 個出口**、合共 **4,630 條地標**（清洗前 4,807 條）；剩餘 **10 個無地標出口**（`CHH C4`、`HUH B1/B2/C1/C2/C3`、`KOW A/B`、`KWT D2`、`TSY E`）全屬 `mtr-bf` 缺座標出口，無任何有座標 OSM 出口被誤清至 0 地標。
+  - `data/tml-stations-info.json`（`197,381 bytes`，gzip `32,650 bytes`）：27 站、180 個出口（175 個具座標）、**1,290 條地標**。
+- **摺疊列防重複預覽與免責提示**（`assets/station-card.js`、`assets/strings.js`）：
+  - 無 OSM 實名嘅出口僅喺清洗後有 `>= 2` 條有效參考地標**且同站內預覽文字完全不重複**時，先顯示代表地標預覽；否則改顯示乾淨嘅「`周邊 N 個參考地標`」（涵蓋 `LMC A/B` 2 個單地標出口及 11 組同站重複預覽群組，如 `LOW A1/A2`、`EXC B1/B2`、`MOK B1/B4`、`TWW C2–C5` 等）。
+  - 展開面板加入提示：「`附近參考地標（地政總署地圖標註，非港鐵出口牌）`」。
+
+### P0-2：修正車費標籤並補回馬場站 `RAC`（`Station_ID = 70`）官方資料
+- 車費 2×3 六格維持分開：`OCT_JOYYOU_SIXTY_FARE` 改標為 **`樂悠咭（60–64 歲）`**，`OCT_CON_ELDERLY_FARE` 改標為 **`長者（65+）／殘疾`**（移除多餘 `八達通・` 前綴以防 390px 孤字換行「疾」），避免過境站與馬場站優惠差異引起誤會。
+- 新增 `EAL`／`AEL` 對應車費註腳（說明羅湖／落馬洲及馬場站 60–64 歲樂悠咭不適用優惠；機場快綫不含市區站間及來回推廣價）。
+- 於 `tools/build_all_stations_info.py` 對應官方 `Station_ID = 70`（`"Racecourse"`），補齊 **`RAC`** 嘅 **16 項官方無障礙設施**（總設施紀錄 `2,031 → 2,047`）及 **15/15 組東鐵綫官方票價**。
+
+### P0-3：分岔與並聯站 DAG 真實鄰站導航
+- `assets/station-card.js` 新增 `adjacentInGraph()` 依據 `cfg.edges` 計算真實上／下行鄰站並接駁至頂部導航與 `adjacent()` API：
+  - 支綫端點站（`LOW`、`LMC`、`POA`、`LHP`）只連唯一真實鄰站（如 `LMC` 左側停用、右側 `上水 ›`，不再錯連羅湖）。
+  - 分岔／並聯匯合站（`SHS`、`TKO`、`UNI`、`SHT`）並列顯示雙支綫按鈕（例如 `SHS` 上行可揀 `‹ 羅湖` 與 `‹ 落馬洲`），並優化 `.scard-nav` 手機 390px 排版防擠爆。
+  - 有分岔／並聯嘅路綫（`EAL`、`TKL`）中間改顯示所屬支綫／主綫名稱（如 `落馬洲支綫`、`康城支綫`、`馬場支綫`），唔再印誤導性線性序號。
+
+### P1-4：港鐵接駁巴士改由官方 `mtr_bus_stops.csv` 核對
+- 兩支 builder 改以 `mtr_bus_stops.csv`（明確標示 `港鐵XX站`／`XX站`）join `mtr_bus_routes.csv`，並同步兩側快取，補齊 7 條漏掛路綫：**`SIH`**（`K51, K51A, K54, K54A, K58`，+3）、**`TUM`**（`506, K51, K51A, K52, K52A, K52P, K53, K53S, K58`，+3）、**`YUL`**（`K65, K74`，+1）；`LOP` 兩檔同步為 `K66, K66A`（維持唔憑距離硬掛「大橋村」）。
+
+### P1-5：`TCL` 實軌距離、`AEL` 單月台與無障礙文案
+- `data/lines/tcl.json`：依 OSM 實軌幾何修正顛倒嘅兩段公里數（`TSY–SUN` `13.7 → 8.78 km`、`SUN–TUC` `7.4 → 10.53 km`）；`data/lines/ael.json`：將 `HOK` 及 `AWE` 嘅 `termini.*.platforms` 修正為 `1`。重跑兩套 10 公理閘門零倒退（TML 8 考卷 `82/160`、多綫 9 考卷 `51/90`，硬紅線與 `speed` 全 `0`）。
+- 兩支 builder 將官方無障礙目錄 `AJ1` 顯示改為 **`無障礙平路（與地面同層）`**，全站卡零裸印「同一層」。
+
+### PWA 快取、驗證與署名同步
+- `sw.js` 升至 **`mtr-traffic-shell-v20`**（確認 `tools/fixtures/` 不在預快取）；`assets/app.js` `BUILD.version` 升至 `"0.9.4"`。
+- 同步更新 `NOTICE.md`（第 6 節更新 `RAC` `Station_ID = 70` 與 `mtr_bus_stops.csv`）、`docs/APP.md`、`tools/validate_sw.mjs`、`tools/validate_data.mjs`（新增 `RAC` `id=70`/設施/票價、`AJ1` 文案、27 共用站出口同步、`SIH/TUM/YUL` 巴士、`TCL` 實軌距離 ≥ 直線與 `AEL` 單月台斷言）及 `tools/validate_model.mjs`（新增 `RAC` 7 欄票價、`adjacentInGraph()` `EAL`/`TKL` DAG 測試、`60–64`/`65+` 標籤斷言）。
+
 ## [0.9.3] - 2026-12-27
 
 徹底解決 `v0.9.2` 真機實測發現嘅兩項車站卡體驗問題：**其餘 9 條綫出口無地標文字**，以及**無障礙通道徽章裸印「同一層」「斜道」意義不明**。

@@ -13,7 +13,7 @@ import { BRANCH_UP_X, TRACK_UP_X, computeLineLayout, interchangesFor, linePalett
 import { ALL_STATION_COLORS, CAPSULE_ALPHA, CAPSULE_RING, MIN_CAPSULE_CONTRAST, STATION_COLORS, THEME_BG, capsuleColor, cardHeaderPalette, cardHeaderText, contrastRatio, hexToRgb, paintedCapsule, rgbToHsl, stationColor } from "../assets/station-colors.js"
 import { DWELL_SEC, TURN_MIN_SEC, buildSchedule, hhmm, passedCount } from "../assets/train-schedule.js"
 import { hkToday, pickObservedTemp, weatherLine } from "../assets/weather.js"
-import { adjacentStations, defaultFareDest, exitBadgeHtml, lookupFare, mosaicPalette, mosaicSvg, mosaicTiles } from "../assets/station-card.js"
+import { adjacentInGraph, adjacentStations, defaultFareDest, exitBadgeHtml, lookupFare, mosaicPalette, mosaicSvg, mosaicTiles } from "../assets/station-card.js"
 
 const root = fileURLToPath(new URL("..", import.meta.url))
 const read = (p) => JSON.parse(readFileSync(join(root, p), "utf8"))
@@ -1279,9 +1279,44 @@ check(contrastRatio("#ffffff", STATION_COLORS.MEF.bg) > 3 && contrastRatio("#fff
   const aelFare = lookupFare(allInfoJson.fares.AEL, "HOK", "AIR")
   check(aelFare?.kind === "ael" && aelFare.octAdult > 0 && aelFare.singleAdult > 0 && aelFare.singleChild > 0, "lookupFare AEL HOK-AIR returns 4-col fare")
   check(lookupFare(allInfoJson.fares.AEL, "HOK", "KOW") === null, "lookupFare AEL HOK-KOW returns null")
-  check(lookupFare(allInfoJson.fares.EAL, "RAC", "ADM") === null, "lookupFare EAL RAC-ADM returns null")
+  const racFare = lookupFare(allInfoJson.fares.EAL, "RAC", "ADM")
+  check(
+    racFare?.kind === "heavy" && racFare.octJoyYou === racFare.octAdult && racFare.octElderlyPwd < racFare.octJoyYou,
+    `lookupFare EAL RAC-ADM returns 7-col fare with JoyYou=Adult and Elderly<JoyYou (got ${JSON.stringify(racFare)})`,
+  )
 
-  // v0.9.3: unambiguous accessibility badge copy, full descriptions & dynamic exit titles.
+  // v0.9.3: DAG-based adjacent navigation for branching/parallel lines (EAL & TKL).
+  const ealNames = STRINGS.tc.cardBranchNames.EAL
+  const tklNames = STRINGS.tc.cardBranchNames.TKL
+  const lmcAdj = adjacentInGraph(ealCfg, "LMC", { visualOrder: ealCollapsed.visualOrder, racActive: false })
+  check(lmcAdj.prevs.length === 0 && lmcAdj.nexts.join(",") === "SHS" && lmcAdj.isBranching && ealNames.LMC === "落馬洲支綫", `EAL LMC adj=${JSON.stringify(lmcAdj)}`)
+  const lowAdj = adjacentInGraph(ealCfg, "LOW", { visualOrder: ealCollapsed.visualOrder, racActive: false })
+  check(lowAdj.prevs.length === 0 && lowAdj.nexts.join(",") === "SHS" && lowAdj.isBranching && ealNames.LOW === "羅湖支綫", `EAL LOW adj=${JSON.stringify(lowAdj)}`)
+  const shsAdj = adjacentInGraph(ealCfg, "SHS", { visualOrder: ealCollapsed.visualOrder, racActive: false })
+  check(shsAdj.prevs.join(",") === "LOW,LMC" && shsAdj.nexts.join(",") === "FAN", `EAL SHS adj=${JSON.stringify(shsAdj)}`)
+  const uniNoRac = adjacentInGraph(ealCfg, "UNI", { visualOrder: ealCollapsed.visualOrder, racActive: false })
+  check(uniNoRac.nexts.join(",") === "FOT", `EAL UNI (no RAC) adj=${JSON.stringify(uniNoRac)}`)
+  const uniRac = adjacentInGraph(ealCfg, "UNI", { visualOrder: ealExpanded.visualOrder, racActive: true })
+  check(uniRac.nexts.join(",") === "FOT,RAC", `EAL UNI (with RAC) adj=${JSON.stringify(uniRac)}`)
+  const shtRac = adjacentInGraph(ealCfg, "SHT", { visualOrder: ealExpanded.visualOrder, racActive: true })
+  check(shtRac.prevs.join(",") === "FOT,RAC" && shtRac.nexts.join(",") === "TAW", `EAL SHT (with RAC) adj=${JSON.stringify(shtRac)}`)
+  const racAdj = adjacentInGraph(ealCfg, "RAC", { visualOrder: ealExpanded.visualOrder, racActive: true })
+  check(racAdj.prevs.join(",") === "UNI" && racAdj.nexts.join(",") === "SHT" && racAdj.isBranching && ealNames.RAC === "馬場支綫", `EAL RAC adj=${JSON.stringify(racAdj)}`)
+  const fotAdj = adjacentInGraph(ealCfg, "FOT", { visualOrder: ealExpanded.visualOrder, racActive: true })
+  check(fotAdj.prevs.join(",") === "UNI" && fotAdj.nexts.join(",") === "SHT", `EAL FOT adj=${JSON.stringify(fotAdj)}`)
+
+  const poaAdj = adjacentInGraph(tklCfg, "POA", { visualOrder: tklLayout.visualOrder })
+  check(poaAdj.prevs.length === 0 && poaAdj.nexts.join(",") === "HAH" && poaAdj.isBranching && tklNames.POA === "寶琳支綫", `TKL POA adj=${JSON.stringify(poaAdj)}`)
+  const lhpAdj = adjacentInGraph(tklCfg, "LHP", { visualOrder: tklLayout.visualOrder })
+  check(lhpAdj.prevs.length === 0 && lhpAdj.nexts.join(",") === "TKO" && lhpAdj.isBranching && tklNames.LHP === "康城支綫", `TKL LHP adj=${JSON.stringify(lhpAdj)}`)
+  const tkoAdj = adjacentInGraph(tklCfg, "TKO", { visualOrder: tklLayout.visualOrder })
+  check(tkoAdj.prevs.join(",") === "HAH,LHP" && tkoAdj.nexts.join(",") === "TIK", `TKL TKO adj=${JSON.stringify(tkoAdj)}`)
+  const hahAdj = adjacentInGraph(tklCfg, "HAH", { visualOrder: tklLayout.visualOrder })
+  check(hahAdj.prevs.join(",") === "POA" && hahAdj.nexts.join(",") === "TKO", `TKL HAH adj=${JSON.stringify(hahAdj)}`)
+
+  // v0.9.3: JoyYou (60-64) vs Elderly (65+)/PWD labels & unambiguous accessibility badge copy.
+  check(STRINGS.tc.cardFareJoyYou.includes("60–64"), "cardFareJoyYou must specify 60–64")
+  check(STRINGS.tc.cardFareElderlyPwd.includes("65+"), "cardFareElderlyPwd must specify 65+")
   const badgeKeys = ["lift", "ramp", "wheelchair-platform", "vertical-platform", "wheelchair-aid", "level"]
   check(STRINGS.tc.cardBadge.level === "無障礙平路", "level badge must read 無障礙平路")
   check(STRINGS.tc.cardBadge.ramp === "無障礙斜道", "ramp badge must read 無障礙斜道")

@@ -277,6 +277,7 @@ check(allInfo.meta?.attribution?.osm?.license === "ODbL 1.0", "stations-info.jso
 check(allInfo.meta?.attribution?.landsd?.notice === "Map from Lands Department", "stations-info.json LandsD notice missing")
 const catalogKeys = Object.keys(allInfo.catalog ?? {})
 check(catalogKeys.length >= 30, `stations-info.json catalog has only ${catalogKeys.length} entries`)
+check(allInfo.catalog?.AJ1?.zh !== "同一層", `stations-info.json catalog.AJ1.zh must not be bare 同一層`)
 for (const [k, v] of Object.entries(allInfo.catalog ?? {})) {
   check(/^[A-Z]{2}[A-Za-z]{0,2}\d$/.test(k), `stations-info.json bad catalog key ${k}`)
   check(groups.has(v.g) && typeof v.cat === "string" && v.cat.length > 0 && typeof v.zh === "string" && v.zh.length > 0 && v.zh !== k, `stations-info.json bad catalog entry ${k}`)
@@ -293,7 +294,7 @@ let allLmTotal = 0
 for (const code of allInfoCodes) {
   const st = allInfo.stations[code]
   const lower = code.toLowerCase()
-  check(code === "RAC" ? st.id === null : Number.isInteger(st.id), `stations-info.json ${code} invalid id`)
+  check(code === "RAC" ? st.id === 70 : Number.isInteger(st.id), `stations-info.json ${code} invalid id`)
   check(Array.isArray(st.lines) && st.lines.length >= 1, `stations-info.json ${code} missing lines`)
   for (const key of ["layoutZh", "mapZh"]) {
     check(typeof st.links?.[key] === "string" && pdfPath.test(st.links[key]), `stations-info.json ${code} ${key} must be verified archive PDF`)
@@ -309,7 +310,7 @@ for (const code of allInfoCodes) {
     platPairs += 1
   }
   const facs = st.facilities ?? []
-  check(Array.isArray(facs) && (code === "RAC" ? facs.length === 0 : facs.length >= 10), `stations-info.json ${code} unexpected facility count ${facs.length}`)
+  check(Array.isArray(facs) && facs.length >= 10, `stations-info.json ${code} unexpected facility count ${facs.length}`)
   for (const f of facs) {
     check(Array.isArray(f) && f.length === 2 && allInfo.catalog[f[0]] && (f[1] === null || typeof f[1] === "string"), `stations-info.json ${code} bad facility tuple`)
   }
@@ -342,6 +343,20 @@ for (const code of allInfoCodes) {
   if (stHasLm) allLmStations += 1
   allExitTotal += stExits.length
 }
+// Shared 27 TML stations must carry identical exit ID sets across both JSONs.
+for (const code of infoCodes) {
+  const tmlIds = (info.stations[code]?.exits ?? []).map((e) => e.id).sort().join(",")
+  const allIds = (allInfo.stations[code]?.exits ?? []).map((e) => e.id).sort().join(",")
+  check(tmlIds === allIds, `shared station ${code} exit IDs diverge: tml=[${tmlIds}] all=[${allIds}]`)
+}
+// Official mtr_bus_stops.csv route coverage regressions.
+const busIds = (src, code) => (src.stations[code]?.mtrBus ?? []).map((b) => b.id).sort().join(",")
+check(busIds(info, "SIH") === "K51,K51A,K54,K54A,K58", `TML SIH mtrBus mismatch: ${busIds(info, "SIH")}`)
+check(busIds(info, "TUM") === "506,K51,K51A,K52,K52A,K52P,K53,K53S,K58", `TML TUM mtrBus mismatch: ${busIds(info, "TUM")}`)
+check(busIds(info, "YUL") === "K65,K74", `TML YUL mtrBus mismatch: ${busIds(info, "YUL")}`)
+check(busIds(allInfo, "SIH") === "K51,K51A,K54,K54A,K58", `allInfo SIH mtrBus mismatch: ${busIds(allInfo, "SIH")}`)
+check(busIds(allInfo, "TUM") === "506,K51,K51A,K52,K52A,K52P,K53,K53S,K58", `allInfo TUM mtrBus mismatch: ${busIds(allInfo, "TUM")}`)
+check(busIds(allInfo, "YUL") === "K65,K74", `allInfo YUL mtrBus mismatch: ${busIds(allInfo, "YUL")}`)
 check(allLmStations >= 90 && allLmExits >= 500, `stations-info.json landmark coverage too low: ${allLmStations}/98 stations, ${allLmExits}/${allExitTotal} exits`)
 check(platPairs === 121, `expected 121 line-station platform records, got ${platPairs}`)
 for (const ln of expectedLines) {
@@ -374,7 +389,22 @@ const ealPair = (a, b) => {
   const [lo, hi] = i < j ? [i, j] : [j, i]
   return allInfo.fares?.EAL?.matrix?.[lo]?.[hi - lo - 1]
 }
-check(ealPair("RAC", "ADM") === null, "EAL RAC fare pair must be null (absent from official CSV)")
+check(Array.isArray(ealPair("RAC", "ADM")) && ealPair("RAC", "ADM").length === 7, "EAL RAC-ADM must have 7-column official fare (Station_ID=70)")
+// TCL real-track km must be >= haversine straight-line distance.
+const haversineKm = (a, b) => {
+  const toRad = (d) => (d * Math.PI) / 180
+  const dLat = toRad(b.lat - a.lat), dLng = toRad(b.lng - a.lng)
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(toRad(a.lat)) * Math.cos(toRad(b.lat)) * Math.sin(dLng / 2) ** 2
+  return 6371 * 2 * Math.asin(Math.sqrt(h))
+}
+const tclCfg = read("data/lines/tcl.json")
+for (const [u, v] of [["TSY", "SUN"], ["SUN", "TUC"]]) {
+  const edge = tclCfg.edges.find((e) => (e.from === u && e.to === v) || (e.from === v && e.to === u))
+  const hv = haversineKm(tclCfg.stations[u], tclCfg.stations[v])
+  check(edge && edge.km >= hv - 0.05, `TCL ${u}-${v} edge km (${edge?.km}) shorter than haversine (${hv.toFixed(2)} km)`)
+}
+const aelCfg = read("data/lines/ael.json")
+check(aelCfg.termini?.HOK?.platforms === 1 && aelCfg.termini?.AWE?.platforms === 1, "AEL HOK and AWE must declare 1 platform")
 
 if (failed) process.exit(1)
 console.log(`✓ data ok: ${codes.length} stations, ${total.toFixed(2)} km, TML info ${infoCodes.length} stations / ${infoCodes.reduce((n, code) => n + info.stations[code].facilities.length, 0)} facilities / ${allExits.length} exits / ${allLandmarks.length} landmarks / ${farePairs} fare pairs (${bytes} bytes), all-line info ${allInfoCodes.length} stations / ${platPairs} platforms / ${allFacTotal} facilities / ${allExitTotal} exits / ${allLmExits} exits with ${allLmTotal} landmarks (${allInfoBytes} bytes), ${lineIndex.lines.length} line configs ok`)
