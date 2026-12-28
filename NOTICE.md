@@ -59,12 +59,12 @@ MIT 授權全文見上游 repo 的 `LICENSE`。使用或再分發時請保留本
 `data/tml-stations-info.json`（屯馬綫完整地標版，由 `tools/build_station_info.py` 生成）及 `data/stations-info.json`（全港鐵 10 條重鐵綫 98 站精簡目錄版，由 `tools/build_all_stations_info.py` 生成），從**香港特別行政區政府資料一線通（DATA.GOV.HK）**嘅公開資料集抽出：
 
 - 無障礙資料集：MTR Corporation Limited — Barrier Free Facilities（<https://data.gov.hk/tc-data/dataset/b1c7f064-21e1-4229-984d-f59a9bfeedf5>）
-  - 原始檔：`https://opendata.mtr.com.hk/data/barrier_free_facilities.csv`、`barrier_free_facility_category.csv`、`mtr_lines_and_stations.csv`（無障礙 CSV 快照 **2023-06-24**，站點列表快照 **2023-11-21**；官方檔未涵蓋馬場站 `RAC`，故該站設施留空）。
+  - 原始檔：`https://opendata.mtr.com.hk/data/barrier_free_facilities.csv`、`barrier_free_facility_category.csv`、`mtr_lines_and_stations.csv`（無障礙 CSV 快照 **2023-06-24**，站點列表快照 **2023-11-21**；馬場站 `RAC` 雖未列於 `mtr_lines_and_stations.csv`，但喺無障礙及票價 CSV 以官方 `Station_ID = 70` / `Racecourse` 收錄，已按該 ID 完整對應）。
 - 票價、輕鐵及港鐵巴士公開資料檔：
   - `https://opendata.mtr.com.hk/data/mtr_lines_fares.csv`（9 條重鐵綫對稱公開票價，快照 **2026-04-02**）
   - `https://opendata.mtr.com.hk/data/airport_express_fares.csv`（機場快綫 4 欄公開票價，快照 **2025-06-21**；未提供市區短程如香港↔九龍／青衣，故標記為 `null`）
   - `https://opendata.mtr.com.hk/data/light_rail_routes_and_stops.csv`（輕鐵轉乘路綫編號）
-  - `https://opendata.mtr.com.hk/data/mtr_bus_routes.csv`（港鐵接駁巴士路綫）
+  - `https://opendata.mtr.com.hk/data/mtr_bus_routes.csv`、`mtr_bus_stops.csv`（港鐵接駁巴士路綫與官方站點）
 - 各綫月台編號由公開實時 API `getSchedule.php` 嘅 10 日實錄（2026-12-17 至 2026-12-26）交叉核實，共涵蓋全部 121 個「路綫–車站」組合。
 - 改作聲明（adaptation）：無障礙設施保留 `Value = Y` 項目並還原 HTML entity；全綫版以 `catalog` 目錄去重壓縮為 `[代碼, 出口文字]`；票價壓縮為各綫上三角矩陣（9 綫 7 欄、機場快綫 4 欄；官方無數據之站對留 `null`）。
 - 車站卡內嘅 PDF 連結指向港鐵公開檔案（`https://www.mtr.com.hk/archive/{ch|en}/services/{layouts|maps}/{站碼}.pdf`），全 98 站已核實 HTTP 200；本專案**只提供連結，唔儲存或再分發 PDF 內容**。

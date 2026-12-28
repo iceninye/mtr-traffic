@@ -171,14 +171,14 @@
   {
    "from": "TSY",
    "to": "SUN",
-   "km": 13.7,
+   "km": 8.78,
    "priorSec": 390,
    "priorSecRev": 390
   },
   {
    "from": "SUN",
    "to": "TUC",
-   "km": 7.4,
+   "km": 10.53,
    "priorSec": 360,
    "priorSecRev": 390
   }

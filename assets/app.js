@@ -56,7 +56,7 @@ const GAP_SHOW_SEC = 60
 const PICK_GONE_MS = 8_000
 // Displayed headway (rounded to 1 decimal) at or under 4.0 min is busy.
 const BUSY_HEADWAY_MIN = 4.0
-const BUILD = { version: "0.9.3", commit: "dev" }
+const BUILD = { version: "0.9.4", commit: "dev" }
 
 const COLORS = { UP: "var(--up)", DOWN: "var(--down)" }
 
@@ -300,6 +300,9 @@ async function boot() {
     primaryDest: (dir) => lineConfig?.directions?.[dir]?.primaryDest ?? (dir === "UP" ? "TUM" : "WKS"),
     termini: (code) => lineConfig?.termini?.[code] ?? null,
     lineColor: () => lineConfig?.meta?.color ?? null,
+    lineConfig: () => lineConfig,
+    lineCode: () => currentLine,
+    racActive: () => state.racActive,
     interchangeFor: (code) => interchangesFor(code, currentLine),
   })
   if (els.wx) {

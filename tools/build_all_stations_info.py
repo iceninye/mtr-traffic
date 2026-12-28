@@ -63,12 +63,21 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 from build_station_info import (  # noqa: E402
+    ALLOWED_EXIT_PREFIX as SHARED_EXIT_PREFIX,
     LANDS_API_DOC,
     LANDS_NOTICE,
     LANDS_TILE,
     LANDS_TNC,
+    MTR_BUS_STOPS_URL,
+    attribute_exits,
+    build_mtr_bus,
+    exit_names,
     landmark_pool,
+    load_osm,
+    match_stations,
     pair_landmarks,
+    relation_membership,
+    station_clusters,
 )
 
 DATA_DIR = os.path.join(ROOT, "data")
@@ -451,7 +460,10 @@ def main() -> None:
     fares_rows, fares_date = read_csv_url(FARES_URL)
     ael_fares_rows, ael_fares_date = read_csv_url(AEL_FARES_URL)
     lr_rows, _ = read_csv_url(LR_URL)
-    bus_rows, _ = read_csv_url(BUS_URL)
+    bus_body, _ = fetch(BUS_URL, timeout=30)
+    bus_stops_body, _ = fetch(MTR_BUS_STOPS_URL, timeout=30)
+    bus_text = bus_body.decode("utf-8-sig")
+    bus_stops_text = bus_stops_body.decode("utf-8-sig")
     print(f"CSVs fetched: lines={lines_date} bf={bf_date} fares={fares_date} ael_fares={ael_fares_date}")
 
     code_to_id: dict[str, int] = {}
@@ -462,6 +474,12 @@ def main() -> None:
         if code and sid and sid.isdigit():
             code_to_id[code] = int(sid)
             id_to_code[sid] = code
+    # Racecourse (RAC) is omitted from mtr_lines_and_stations.csv, but carries
+    # official Station_ID = 70 ("Racecourse") in mtr_lines_fares.csv and
+    # barrier_free_facilities.csv.
+    if "RAC" in stations and "RAC" not in code_to_id:
+        code_to_id["RAC"] = 70
+        id_to_code["70"] = "RAC"
 
     # Facility category metadata (Item_Code, Category_Id, Category_Zh, Facility_Zh)
     cat_meta: dict[str, dict[str, str]] = {}
@@ -472,12 +490,15 @@ def main() -> None:
         group = clean(row.get("Category_Id")) or k[:2]
         cat_name = clean(row.get("Category_Zh"))
         desc = clean(row.get("Facility_Zh"))
+        if k == "AJ1" and desc == "同一層":
+            desc = "無障礙平路（與地面同層）"
         cat_meta[k] = {"g": group, "cat": cat_name or group, "zh": desc or k}
 
-    # Per-station facilities (Y only) + exit accessibility badges
+    # Per-station facilities (Y only) + exit letters & accessibility badges
     fac_by_code: dict[str, list[list[str | None]]] = {c: [] for c in all_codes}
     paid_lift_by_code: dict[str, bool] = {c: False for c in all_codes}
-    bf_exits_by_code: dict[str, dict[str, set[str]]] = {c: {} for c in all_codes}
+    letters_by_code: dict[str, set[str]] = {c: set() for c in all_codes}
+    badges_by_code: dict[str, dict[str, set[str]]] = {c: {} for c in all_codes}
     used_keys: set[str] = set()
 
     for row in bf_rows:
@@ -490,23 +511,22 @@ def main() -> None:
         k = clean(row.get("Key"))
         if not ITEM_CODE.match(k):
             continue
-        if k == PAID_AREA_LIFT:
-            paid_lift_by_code[code] = True
         exits_zh = clean(row.get("AJTextZh")) or None
         exits_en = clean(row.get("AJTextEn")) or ""
         if exits_zh:
             exits_zh = re.sub(r"\s+", " ", exits_zh.translate(FULLWIDTH_ASCII)).strip()
         used_keys.add(k)
         fac_by_code[code].append([k, exits_zh])
-        badge = BADGE.get(k)
-        if badge and (exits_zh or exits_en):
-            # Pull exit tokens from English text (cleanest word boundaries) or Chinese text
-            for tok in EXIT_TOKEN.findall(exits_en.upper() or (exits_zh or "").upper()):
-                if EXIT_REF.match(tok):
-                    allowed = ALLOWED_EXIT_PREFIX.get(code)
-                    if allowed and tok[0] not in allowed:
-                        continue
-                    bf_exits_by_code[code].setdefault(tok, set()).add(badge)
+        if not k.startswith("AJ"):
+            continue
+        row_letters: set[str] = set()
+        for field in (exits_zh or "", exits_en):
+            row_letters |= set(EXIT_TOKEN.findall(clean(field)))
+        letters_by_code[code] |= row_letters
+        if k == PAID_AREA_LIFT:
+            paid_lift_by_code[code] = True
+        elif k in BADGE:
+            badges_by_code[code][k] = row_letters
 
     # Sort facilities by CATEGORY_ORDER and deduplicate key per station
     for code in all_codes:
@@ -560,7 +580,7 @@ def main() -> None:
                 fares_rows, id_to_code, order, hr_fields_in, hr_fields_out, "SRC_STATION_ID", "DEST_STATION_ID"
             )
 
-    # 4. Light Rail routes & MTR Feeder Bus routes
+    # 4. Light Rail routes & MTR Feeder Bus routes (official mtr_bus_stops.csv join)
     tc_to_codes: dict[str, list[str]] = {}
     for code, st in stations.items():
         tc_to_codes.setdefault(st["tc"], []).append(code)
@@ -572,101 +592,56 @@ def main() -> None:
             if r_code:
                 lr_by_code[code].add(r_code)
 
-    bus_primary: dict[str, dict[str, str]] = {}
-    for row in bus_rows:
-        rid = clean(row.get("ROUTE_ID"))
-        if not rid:
-            continue
-        if rid not in bus_primary or clean(row.get("REFERENCE_ID")) == rid:
-            bus_primary[rid] = {
-                "id": rid,
-                "zh": clean_label(row.get("ROUTE_NAME_CHI")),
-                "en": clean_label(row.get("ROUTE_NAME_ENG")),
-            }
-    bus_by_code: dict[str, list[dict[str, str]]] = {c: [] for c in all_codes}
-    for code, st in stations.items():
-        tc = st["tc"]
-        matched: set[str] = set()
-        for row in bus_rows:
-            rid = clean(row.get("ROUTE_ID"))
-            chi = clean(row.get("ROUTE_NAME_CHI"))
-            if not rid or not chi:
-                continue
-            if f"{tc}站" in chi or (code == "LOP" and (chi.startswith("朗屏至") or chi.endswith("至朗屏"))):
-                matched.add(rid)
-        bus_by_code[code] = [bus_primary[rid] for rid in sorted(matched, key=route_sort_key)]
+    bus_by_code = build_mtr_bus(bus_text, stations, bus_stops_text)
 
-    # 5. OSM Exits (ODbL 1.0)
-    osm_nodes, osm_date = fetch_osm_exits()
+    # 5. OSM Exits (ODbL 1.0) — unified pipeline with build_station_info.py
+    objects, entrances, osm_date = load_osm(stations, args.from_cache)
+    clusters = station_clusters(objects["elements"])
+    cluster_code = match_stations(stations, clusters)
+    node_station, node_foreign = relation_membership(objects["elements"], stations, clusters)
+    exits_by_station = attribute_exits(
+        stations, clusters, entrances["elements"], letters_by_code, cluster_code, node_station, node_foreign
+    )
+    exits_by_station.pop("_dropped", None)
+
     raw_exits: dict[str, dict[str, dict]] = {c: {} for c in all_codes}
-    for el in osm_nodes:
-        if el.get("type") != "node":
-            continue
-        tags = el.get("tags") or {}
-        ref = clean_label(tags.get("ref"))
-        if not EXIT_REF.match(ref):
-            continue
-        lat, lon = el.get("lat"), el.get("lon")
-        if not (isinstance(lat, (int, float)) and isinstance(lon, (int, float))):
-            continue
-        # Find nearest eligible station respecting shared-complex prefix boundaries
-        best_code = None
-        best_dist = float("inf")
-        for code, st in stations.items():
-            allowed = ALLOWED_EXIT_PREFIX.get(code)
-            if allowed and ref[0] not in allowed:
-                continue
-            limit = ETS_SUBWAY_RADIUS_M if code == "ETS" else EXIT_RADIUS_M
-            d = metres(lat, lon, st["lat"], st["lng"])
-            if d <= limit and d < best_dist:
-                best_dist = d
-                best_code = code
-        if not best_code:
-            continue
-        zh = clean_label(tags.get("name:zh")) or clean_label(tags.get("name:zh-Hant"))
-        en = clean_label(tags.get("name:en"))
-        name_raw = clean_label(tags.get("name"))
-        if not zh and name_raw and CJK.search(name_raw):
-            zh = name_raw
-        if not en and name_raw and not CJK.search(name_raw):
-            en = name_raw
-        # Dedupe same exit letter keeping node with better name or closer to station
-        prev = raw_exits[best_code].get(ref)
-        has_zh = bool(zh)
-        if prev is None or (not prev["hasZh"] and has_zh) or (prev["hasZh"] == has_zh and best_dist < prev["dist"]):
-            raw_exits[best_code][ref] = {
-                "id": ref,
-                "name": zh or f"{ref} 出口",
-                "nameEn": en or None,
-                "hasZh": has_zh,
-                "src": "osm",
-                "lat": round(lat, 6),
-                "lng": round(lon, 6),
-                "osmId": f"node/{el['id']}",
-                "dist": best_dist,
-                "accessible": sorted(bf_exits_by_code[best_code].get(ref, set())),
-            }
-
-    # Add MTR barrier-free exit letters missing from OSM
     for code in all_codes:
-        for ref, badges in bf_exits_by_code[code].items():
-            if ref not in raw_exits[code]:
+        station_badges = badges_by_code[code]
+        for item in exits_by_station.get(code, []):
+            ref = item["ref"]
+            node = item["node"]
+            accessible: list[str] = []
+            for facility_code, row_letters in station_badges.items():
+                token_match = any(
+                    token == ref or (token.isalpha() and ref.startswith(token) and ref[len(token):].isdigit())
+                    for token in row_letters
+                )
+                if token_match:
+                    accessible.append(BADGE[facility_code])
+            if node is None:
                 raw_exits[code][ref] = {
                     "id": ref,
                     "name": f"{ref} 出口",
                     "nameEn": None,
-                    "hasZh": False,
                     "src": "mtr-bf",
                     "lat": None,
                     "lng": None,
                     "osmId": None,
-                    "accessible": sorted(badges),
+                    "accessible": sorted(set(accessible)),
                 }
-        # Concourse split guard: drop bare X when X1+ exists
-        split_letters = {eid[0] for eid in raw_exits[code] if len(eid) > 1 and eid[1:].isdigit()}
-        for eid in list(raw_exits[code].keys()):
-            if len(eid) == 1 and eid in split_letters:
-                del raw_exits[code][eid]
+            else:
+                tags = node.get("tags") or {}
+                shown, shown_en = exit_names(tags, ref)
+                raw_exits[code][ref] = {
+                    "id": ref,
+                    "name": shown,
+                    "nameEn": shown_en,
+                    "src": "osm",
+                    "lat": round(node["lat"], 6),
+                    "lng": round(node["lon"], 6),
+                    "osmId": f"node/{node['id']}",
+                    "accessible": sorted(set(accessible)),
+                }
 
     # 5b. Lands Department Vector Map Label API landmarks (all 98 stations)
     lands_stamp = today
