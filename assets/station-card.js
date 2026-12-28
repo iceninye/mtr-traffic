@@ -278,6 +278,55 @@ export function adjacentStations(order, code) {
   }
 }
 
+/**
+ * Compute true graph neighbors (UP-ward prevs & DOWN-ward nexts) from a line's
+ * DAG edges, respecting optional stations such as EAL Racecourse (RAC).
+ */
+export function adjacentInGraph(lineConfig, code, { visualOrder = [], racActive = false } = {}) {
+  const edges = lineConfig?.edges ?? []
+  const optional = new Set(lineConfig?.optionalStations ?? [])
+  const upSign = lineConfig?.directions?.UP?.dirSign ?? -1
+  const inactive = (st) => !racActive && optional.has(st)
+  const prevs = []
+  const nexts = []
+  if (!code || inactive(code)) {
+    return { prevs, nexts, prev: null, next: null, isBranching: false, index: -1, total: visualOrder.length }
+  }
+  for (const e of edges) {
+    const { from, to } = e
+    if (inactive(from) || inactive(to)) continue
+    // In line configs, edges run along the station index axis:
+    // when upSign > 0, `from -> to` moves UP-ward; when upSign < 0, `to -> from` moves UP-ward.
+    if (from === code) {
+      const target = to
+      const bucket = upSign > 0 ? prevs : nexts
+      if (!bucket.includes(target)) bucket.push(target)
+    } else if (to === code) {
+      const target = from
+      const bucket = upSign > 0 ? nexts : prevs
+      if (!bucket.includes(target)) bucket.push(target)
+    }
+  }
+  const orderIdx = (st) => {
+    const i = visualOrder.indexOf(st)
+    return i < 0 ? 999 : i
+  }
+  prevs.sort((a, b) => orderIdx(a) - orderIdx(b))
+  nexts.sort((a, b) => orderIdx(a) - orderIdx(b))
+  const isBranching =
+    (lineConfig?.routes ?? []).filter((r) => r.dir === "UP").length > 1 || optional.size > 0
+  const index = visualOrder.indexOf(code)
+  return {
+    prevs,
+    nexts,
+    prev: prevs[0] ?? null,
+    next: nexts[0] ?? null,
+    isBranching,
+    index,
+    total: visualOrder.length,
+  }
+}
+
 export function defaultFareDest(order, code, preferred = null) {
   if (!Array.isArray(order) || order.length < 2) return null
   if (preferred && preferred !== code && order.includes(preferred)) return preferred
@@ -293,7 +342,7 @@ function fallbackColors(lineHex) {
   return { bg, fg }
 }
 
-export function createStationCard({ host, strings, name, nameEn, order, estimateTrip, interchange, interchangeFor, escapeHtml, dirLabels, primaryDest, termini, lineColor }) {
+export function createStationCard({ host, strings, name, nameEn, order, estimateTrip, interchange, interchangeFor, escapeHtml, dirLabels, primaryDest, termini, lineColor, lineConfig, lineCode, racActive }) {
   let openCode = null
   let returnFocus = null
   let openMeta = null
@@ -331,18 +380,53 @@ export function createStationCard({ host, strings, name, nameEn, order, estimate
     }).join("")
   }
 
+  function currentAdj(code) {
+    const cfg = typeof lineConfig === "function" ? lineConfig() : null
+    const list = lineOrder()
+    if (cfg?.edges?.length) {
+      return adjacentInGraph(cfg, code, {
+        visualOrder: list,
+        racActive: typeof racActive === "function" ? Boolean(racActive()) : false,
+      })
+    }
+    const lin = adjacentStations(list, code)
+    return {
+      prevs: lin.prev ? [lin.prev] : [],
+      nexts: lin.next ? [lin.next] : [],
+      prev: lin.prev,
+      next: lin.next,
+      isBranching: false,
+      index: lin.index,
+      total: lin.total,
+    }
+  }
+
   function navHtml(code) {
     const t = s()
-    const { prev, next, index, total } = adjacentStations(lineOrder(), code)
+    const { prevs, nexts, isBranching, index, total } = currentAdj(code)
     if (index < 0 || total < 2) return ""
-    const prevBtn = prev
-      ? `<button type="button" class="sc-nav-btn sc-prev" data-go="${escapeHtml(prev)}" aria-label="${escapeHtml(t.cardPrevLabel(name(prev)))}">${escapeHtml(t.cardPrev(name(prev)))}</button>`
+    const prevBtns = prevs.length
+      ? prevs
+          .map((p) => `<button type="button" class="sc-nav-btn sc-prev" data-go="${escapeHtml(p)}" aria-label="${escapeHtml(t.cardPrevLabel(name(p)))}">${escapeHtml(t.cardPrev(name(p)))}</button>`)
+          .join("")
       : `<button type="button" class="sc-nav-btn sc-prev" disabled aria-hidden="true">‹</button>`
-    const nextBtn = next
-      ? `<button type="button" class="sc-nav-btn sc-next" data-go="${escapeHtml(next)}" aria-label="${escapeHtml(t.cardNextLabel(name(next)))}">${escapeHtml(t.cardNext(name(next)))}</button>`
+    const nextBtns = nexts.length
+      ? nexts
+          .map((n) => `<button type="button" class="sc-nav-btn sc-next" data-go="${escapeHtml(n)}" aria-label="${escapeHtml(t.cardNextLabel(name(n)))}">${escapeHtml(t.cardNext(name(n)))}</button>`)
+          .join("")
       : `<button type="button" class="sc-nav-btn sc-next" disabled aria-hidden="true">›</button>`
-    const pos = `${String(index + 1).padStart(2, "0")} / ${String(total).padStart(2, "0")}`
-    return `<nav class="scard-nav" aria-label="${escapeHtml(t.cardNavLabel)}">${prevBtn}<span class="sc-nav-pos">${escapeHtml(pos)}</span>${nextBtn}</nav>`
+    const ln = typeof lineCode === "function" ? lineCode() : ""
+    const branchMap = t.cardBranchNames?.[ln]
+    const pos = isBranching
+      ? (branchMap?.[code] ?? branchMap?.main ?? "")
+      : `${String(index + 1).padStart(2, "0")} / ${String(total).padStart(2, "0")}`
+    return (
+      `<nav class="scard-nav" aria-label="${escapeHtml(t.cardNavLabel)}">` +
+      `<div class="sc-nav-group sc-nav-prevs">${prevBtns}</div>` +
+      `<span class="sc-nav-pos">${escapeHtml(pos)}</span>` +
+      `<div class="sc-nav-group sc-nav-nexts">${nextBtns}</div>` +
+      `</nav>`
+    )
   }
 
   function transitHtml(code, info) {
@@ -410,7 +494,7 @@ export function createStationCard({ host, strings, name, nameEn, order, estimate
               : `${t.cardFareDollar(fare.octStudent)} / ${t.cardFareDollar(fare.octChild)}`,
           ],
           [t.cardFareJoyYou, t.cardFareDollar(fare.octJoyYou)],
-          [`${t.cardFareOctopus} · ${t.cardFareElderlyPwd}`, t.cardFareDollar(fare.octElderlyPwd)],
+          [t.cardFareElderlyPwd, t.cardFareDollar(fare.octElderlyPwd)],
           [`${t.cardFareSingle} · ${t.cardFareAdult}`, t.cardFareDollar(fare.singleAdult)],
           [`${t.cardFareSingle} · ${t.cardFareConcession}`, t.cardFareDollar(fare.singleConcession)],
         ]
@@ -427,22 +511,31 @@ export function createStationCard({ host, strings, name, nameEn, order, estimate
     const dest = defaultFareDest(list, code, fareDest)
     if (!dest) return ""
     fareDest = dest
+    const ln = typeof lineCode === "function" ? lineCode() : ""
+    const isBranching = currentAdj(code).isBranching
     const options = list
       .filter((c) => c !== code)
       .map((c) => {
         const idx = String(list.indexOf(c) + 1).padStart(2, "0")
         const sel = c === dest ? " selected" : ""
-        return `<option value="${escapeHtml(c)}"${sel}>${escapeHtml(`${idx} ${name(c)}`)}</option>`
+        const text = isBranching ? name(c) : `${idx} ${name(c)}`
+        return `<option value="${escapeHtml(c)}"${sel}>${escapeHtml(text)}</option>`
       })
       .join("")
     const hasFare = Boolean(lookupFare(openFares, code, dest))
+    const notes = []
+    if (hasFare) {
+      notes.push(t.cardFareNote)
+      if (ln === "EAL" && t.cardFareNoteEal) notes.push(t.cardFareNoteEal)
+      else if (ln === "AEL" && t.cardFareNoteAel) notes.push(t.cardFareNoteAel)
+    }
     return (
       `<section class="sc-fare">` +
       `<div class="sc-fare-head"><h3>${escapeHtml(t.cardFareTitle)}</h3>` +
       `<label class="sc-fare-pick"><span>${escapeHtml(t.cardFareTo)}</span>` +
       `<select class="sc-fare-dest" aria-label="${escapeHtml(t.cardFareDestLabel)}">${options}</select></label></div>` +
       `<div class="sc-fare-panel">${farePanelHtml(code, dest)}</div>` +
-      `${hasFare ? `<p class="sc-note">${escapeHtml(t.cardFareNote)}</p>` : ""}` +
+      `${notes.map((n) => `<p class="sc-note">${escapeHtml(n)}</p>`).join("")}` +
       `</section>`
     )
   }
@@ -496,7 +589,7 @@ export function createStationCard({ host, strings, name, nameEn, order, estimate
       return { kind: "name", text: exit.name }
     }
     const lms = exit.landmarks ?? []
-    if (!lms.length) return null
+    if (lms.length < 2) return null
     const preferred = lms.filter((l) => l.c === "building" || l.c === "site")
     const ordered = preferred.length ? [...preferred, ...lms.filter((l) => l.c !== "building" && l.c !== "site")] : lms
     const picks = []
@@ -506,7 +599,7 @@ export function createStationCard({ host, strings, name, nameEn, order, estimate
         if (picks.length >= 2) break
       }
     }
-    return picks.length ? { kind: "preview", text: picks.join(" · ") } : null
+    return picks.length >= 2 ? { kind: "preview", text: picks.join(" · ") } : null
   }
 
   function landmarksHtml(exit) {
@@ -518,7 +611,10 @@ export function createStationCard({ host, strings, name, nameEn, order, estimate
       return `<li>${cat}<span>${escapeHtml(landmark.n)}</span>${en}<em>${escapeHtml(t.cardDist(landmark.m))}</em></li>`
     })
     if (!rows.length) return ""
-    return `<ul class="sc-landmarks">${rows.join("")}</ul>`
+    const hint = t.cardExitLandmarkDisclaimer
+      ? `<p class="sc-lm-hint">${escapeHtml(t.cardExitLandmarkDisclaimer)}</p>`
+      : ""
+    return `${hint}<ul class="sc-landmarks">${rows.join("")}</ul>`
   }
 
   function exitsHtml(info) {
@@ -537,12 +633,26 @@ export function createStationCard({ host, strings, name, nameEn, order, estimate
       })
       return `<ul class="sc-exit-grid">${cells.join("")}</ul><p class="sc-note">${escapeHtml(t.cardExitNote)}</p>`
     }
+    // Count duplicate derived previews among unnamed exits in the same station.
+    const candidates = exits.map((exit) => exitPreviewText(exit))
+    const previewCounts = new Map()
+    for (const c of candidates) {
+      if (c?.kind === "preview") {
+        previewCounts.set(c.text, (previewCounts.get(c.text) ?? 0) + 1)
+      }
+    }
     const rows = exits.map((exit, index) => {
       const panelId = `sc-lm-${index}`
-      const preview = exitPreviewText(exit)
-      const label = preview
-        ? `<span class="${preview.kind === "name" ? "sc-exit-name" : "sc-exit-preview"}">${escapeHtml(preview.text)}</span>`
-        : ""
+      const lmCount = (exit.landmarks ?? []).length
+      const cand = candidates[index]
+      let label = ""
+      if (cand?.kind === "name") {
+        label = `<span class="sc-exit-name">${escapeHtml(cand.text)}</span>`
+      } else if (cand?.kind === "preview" && previewCounts.get(cand.text) === 1) {
+        label = `<span class="sc-exit-preview">${escapeHtml(cand.text)}</span>`
+      } else if (lmCount > 0 && t.cardExitRefCount) {
+        label = `<span class="sc-exit-ref">${escapeHtml(t.cardExitRefCount(lmCount))}</span>`
+      }
       const badge = exitBadgeHtml(exit.id, t.cardExitLabel(exit.id), escapeHtml)
       const lm = landmarksHtml(exit)
       const searchBlob = normalizeQuery(
@@ -770,7 +880,7 @@ export function createStationCard({ host, strings, name, nameEn, order, estimate
   return {
     isOpen: () => openCode !== null,
     code: () => openCode,
-    adjacent: () => adjacentStations(lineOrder(), openCode),
+    adjacent: () => currentAdj(openCode),
     open,
     update,
     close,

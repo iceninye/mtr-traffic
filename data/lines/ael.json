@@ -39,12 +39,12 @@
  },
  "termini": {
   "HOK": {
-   "platforms": 2,
+   "platforms": 1,
    "inDir": "DOWN",
    "outDir": "UP"
   },
   "AWE": {
-   "platforms": 2,
+   "platforms": 1,
    "inDir": "UP",
    "outDir": "DOWN"
   }

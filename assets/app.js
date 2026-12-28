@@ -300,6 +300,9 @@ async function boot() {
     primaryDest: (dir) => lineConfig?.directions?.[dir]?.primaryDest ?? (dir === "UP" ? "TUM" : "WKS"),
     termini: (code) => lineConfig?.termini?.[code] ?? null,
     lineColor: () => lineConfig?.meta?.color ?? null,
+    lineConfig: () => lineConfig,
+    lineCode: () => currentLine,
+    racActive: () => state.racActive,
     interchangeFor: (code) => interchangesFor(code, currentLine),
   })
   if (els.wx) {

@@ -82,12 +82,14 @@ LINES_URL = "https://opendata.mtr.com.hk/data/mtr_lines_and_stations.csv"
 FARES_URL = "https://opendata.mtr.com.hk/data/mtr_lines_fares.csv"
 LIGHT_RAIL_URL = "https://opendata.mtr.com.hk/data/light_rail_routes_and_stops.csv"
 MTR_BUS_URL = "https://opendata.mtr.com.hk/data/mtr_bus_routes.csv"
+MTR_BUS_STOPS_URL = "https://opendata.mtr.com.hk/data/mtr_bus_stops.csv"
 DATASET_PAGE = "https://data.gov.hk/tc-data/dataset/b1c7f064-21e1-4229-984d-f59a9bfeedf5"
 SERVICES_PAGE = "https://www.mtr.com.hk/ch/customer/services/index.php"
 
 OVERPASS = [
-    "https://overpass-api.de/api/interpreter",
+    "https://overpass.kumi.systems/api/interpreter",
     "https://overpass.private.coffee/api/interpreter",
+    "https://overpass-api.de/api/interpreter",
 ]
 OSM_MAP_API = "https://api.openstreetmap.org/api/0.6/map.json?bbox={bbox}"
 BBOX = "22.15,113.82,22.57,114.45"
@@ -113,11 +115,17 @@ LANDMARK_BACKFILL_CAP = 5
 LANDMARK_CAPS = {"building": 6, "site": 6, "street": 2, "transport": 1}
 
 # Shared-complex exit-letter boundaries on public MTR signage:
+# - ADM (Admiralty): A-F only (keeps CEN Exit L / CCB Tower off ADM)
+# - KOW (Kowloon): A-F only (keeps West Kowloon HSR K1/K2/K4/L/M/P off KOW)
 # - AUS (Austin): A-F only (G-N belong to adjacent HK West Kowloon HSR Station)
 # - ETS (East Tsim Sha Tsui): J, K, L, M, N, P (A-H, R belong to Tsim Sha Tsui)
+# - TST (Tsim Sha Tsui): A-H, R
 ALLOWED_EXIT_PREFIX = {
+    "ADM": set("ABCDEF"),
+    "KOW": set("ABCDEF"),
     "AUS": set("ABCDEF"),
     "ETS": set("JKLMNP"),
+    "TST": set("ABCDEFGHR"),
 }
 
 GENERIC_LANDMARKS = {
@@ -125,7 +133,20 @@ GENERIC_LANDMARKS = {
     "遊樂場", "兒童遊樂場", "苗圃", "公廁", "垃圾站", "變電站",
     "泵房", "抽水站", "涼亭", "花槽", "天橋", "行人天橋", "行人隧道",
 }
-NOISE_LANDMARK_RE = re.compile(r"^香港理工大學[A-Z0-9]+柱$")
+NOISE_LANDMARK_RE = re.compile(
+    r"(?:"
+    r"^香港理工大學[A-Z0-9]+柱$"
+    r"|^[（(].*[）)]$"
+    r"|^BLOCK\s+[A-Z0-9]+$"
+    r"|公廁|廁所|Toilet"
+    r"|變電站|牽引配電站|配電站|掣站|電站（|電站$|支站$|電力站|Substation"
+    r"|泵房|抽水站|污水|渠務|配水庫|食水|鹹水|機房|電話機樓|Pumping|Maintenance"
+    r"|垃圾收集站|垃圾站|Refuse"
+    r"|休憩處|休憩花園|花槽|花圃|涼亭|避雨亭|遊樂空間|寵物公園"
+    r"|辦事處|管理處|會所$|住客會所|停車場$|時租停車場|公眾停車場|單車停泊"
+    r")",
+    re.IGNORECASE,
+)
 FULLWIDTH_ASCII = str.maketrans(
     "０１２３４５６７８９"
     "ＡＢＣＤＥＦＧＨＩＪＫＬＭＮＯＰＱＲＳＴＵＶＷＸＹＺ"
@@ -440,7 +461,7 @@ def landmark_dedupe_key(name: str) -> str:
 
 
 def is_noise_landmark(name: str, self_station_tc: str) -> bool:
-    if name in GENERIC_LANDMARKS or NOISE_LANDMARK_RE.match(name):
+    if name in GENERIC_LANDMARKS or NOISE_LANDMARK_RE.search(name):
         return True
     if self_station_tc and name in (self_station_tc, f"{self_station_tc}站", f"港鐵{self_station_tc}站"):
         return True
@@ -559,36 +580,59 @@ def build_light_rail(lr_text: str, stations: dict) -> dict[str, list[str]]:
     }
 
 
-def build_mtr_bus(bus_text: str, stations: dict) -> dict[str, list[dict]]:
-    """MTR Feeder Bus routes whose official route description names the TML station."""
+def build_mtr_bus(bus_text: str, stations: dict, bus_stops_text: str | None = None) -> dict[str, list[dict]]:
+    """MTR Feeder Bus routes serving each station, verified via official mtr_bus_stops.csv."""
     rows = read_rows(bus_text)
     primary_by_id: dict[str, dict[str, str]] = {}
+    ref_to_base: dict[str, str] = {}
     for row in rows:
         rid = clean(row.get("ROUTE_ID"))
+        ref = clean(row.get("REFERENCE_ID"))
         if not rid:
             continue
-        if rid not in primary_by_id or clean(row.get("REFERENCE_ID")) == rid:
+        ref_to_base[rid] = rid
+        if ref:
+            ref_to_base[ref] = rid
+        if rid not in primary_by_id or ref == rid:
             primary_by_id[rid] = {
                 "id": rid,
                 "zh": clean_label(row.get("ROUTE_NAME_CHI")),
                 "en": clean_label(row.get("ROUTE_NAME_ENG")),
             }
 
-    out: dict[str, list[dict]] = {code: [] for code in stations}
-    for code, st in stations.items():
-        tc = st["tc"]
-        matched_ids: set[str] = set()
-        for row in rows:
-            rid = clean(row.get("ROUTE_ID"))
-            chi = clean(row.get("ROUTE_NAME_CHI"))
-            if not rid or not chi:
+    matched_by_code: dict[str, set[str]] = {code: set() for code in stations}
+    if bus_stops_text:
+        for srow in read_rows(bus_stops_text):
+            raw_rid = clean(srow.get("ROUTE_ID"))
+            base = ref_to_base.get(raw_rid) or raw_rid.split("-")[0]
+            if base not in primary_by_id:
                 continue
-            # Match "<站名>站" (e.g. 屯門站, 兆康站, 天水圍站, 元朗站), plus 朗屏 -> 朗屏至...
-            hit = f"{tc}站" in chi or (code == "LOP" and (chi.startswith("朗屏至") or chi.endswith("至朗屏")))
-            if hit:
-                matched_ids.add(rid)
-        out[code] = [primary_by_id[rid] for rid in sorted(matched_ids, key=_natural_route_key)]
-    return out
+            sname = clean(srow.get("STATION_NAME_CHI"))
+            if not sname:
+                continue
+            for code, st in stations.items():
+                tc = st["tc"]
+                if f"{tc}站" in sname or f"港鐵{tc}" in sname:
+                    matched_by_code[code].add(base)
+
+    # Also capture routes whose official description explicitly names the station
+    # (e.g. LOP K66/K66A "朗屏至..." where stops don't say "朗屏站").
+    for row in rows:
+        rid = clean(row.get("ROUTE_ID"))
+        chi = clean(row.get("ROUTE_NAME_CHI"))
+        if not rid or not chi:
+            continue
+        for code, st in stations.items():
+            tc = st["tc"]
+            if (code == "LOP" and (chi.startswith("朗屏至") or chi.endswith("至朗屏"))) or (
+                not bus_stops_text and f"{tc}站" in chi
+            ):
+                matched_by_code[code].add(rid)
+
+    return {
+        code: [primary_by_id[rid] for rid in sorted(matched_by_code[code], key=_natural_route_key)]
+        for code in stations
+    }
 
 
 # ------------------------------------------------------------------- OSM
@@ -679,20 +723,26 @@ def match_stations(stations: dict, clusters: list[dict]) -> dict:
 
 
 def relation_membership(objects: list[dict], stations: dict, clusters: list[dict]) -> tuple[dict[int, set[str]], dict[int, set[str]]]:
-    """Map entrance node IDs to TML station codes and foreign rail station names
+    """Map entrance node IDs to station codes and foreign rail station names
     via OSM public_transport=stop_area / station relations."""
-    tml_by_zh = {st["tc"]: code for code, st in stations.items()}
-    tml_by_zh["尖沙咀東"] = "ETS"
+    station_by_zh = {st["tc"]: code for code, st in stations.items()}
+    if "ETS" in stations:
+        station_by_zh["尖沙咀東"] = "ETS"
+    if "LAK" in stations:
+        station_by_zh["茘景"] = "LAK"
+    if "LCK" in stations:
+        station_by_zh["茘枝角"] = "LCK"
 
-    foreign_names = {
+    default_foreign = {
         "香港西九龍", "西九龍", "九龍", "佐敦", "油麻地", "黃埔", "尖沙咀",
         "荔枝角", "長沙灣", "太子", "旺角", "旺角東", "石硤尾", "九龍塘",
     }
+    foreign_names = {name for name in default_foreign if name not in station_by_zh}
     for cluster in clusters:
-        if cluster["zh"] and cluster["zh"] not in tml_by_zh:
+        if cluster["zh"] and cluster["zh"] not in station_by_zh:
             foreign_names.add(cluster["zh"])
 
-    node_tml: dict[int, set[str]] = {}
+    node_station: dict[int, set[str]] = {}
     node_foreign: dict[int, set[str]] = {}
     for element in objects:
         if element.get("type") != "relation":
@@ -706,19 +756,19 @@ def relation_membership(objects: list[dict], stations: dict, clusters: list[dict
         zh = _strip_station_zh(raw)
         if not zh:
             continue
-        tml_code = tml_by_zh.get(zh)
+        st_code = station_by_zh.get(zh)
         is_foreign = zh in foreign_names
-        if not tml_code and not is_foreign:
+        if not st_code and not is_foreign:
             continue
         for member in element.get("members") or ():
             if member.get("type") != "node":
                 continue
             nid = member.get("ref")
-            if tml_code:
-                node_tml.setdefault(nid, set()).add(tml_code)
+            if st_code:
+                node_station.setdefault(nid, set()).add(st_code)
             elif is_foreign:
                 node_foreign.setdefault(nid, set()).add(zh)
-    return node_tml, node_foreign
+    return node_station, node_foreign
 
 
 def _allowed_exit_for(code: str, ref: str) -> bool:
@@ -1055,6 +1105,7 @@ def build(from_dir: str | None, from_cache: bool) -> tuple[dict, dict]:
     fares_text, fares_stamp = load_csv(from_dir, "mtr_lines_fares.csv", FARES_URL, from_cache)
     lr_text, lr_stamp = load_csv(from_dir, "light_rail_routes_and_stops.csv", LIGHT_RAIL_URL, from_cache)
     bus_text, bus_stamp = load_csv(from_dir, "mtr_bus_routes.csv", MTR_BUS_URL, from_cache)
+    bus_stops_text, _ = load_csv(from_dir, "mtr_bus_stops.csv", MTR_BUS_STOPS_URL, from_cache)
 
     network = json.load(open(os.path.join(ROOT, "data", "tml-network.json"), encoding="utf-8"))
     stations = network["stations"]
@@ -1065,10 +1116,13 @@ def build(from_dir: str | None, from_cache: bool) -> tuple[dict, dict]:
         code = clean(row["Item_Code"])
         if not ITEM_CODE.match(code):
             raise SystemExit(f"unexpected Item_Code {code!r}")
+        zh_label = clean(row["Facility_Zh"])
+        if code == "AJ1" and zh_label == "同一層":
+            zh_label = "無障礙平路（與地面同層）"
         category[code] = {
             "index": index,
             "group": clean(row["Category_Id"]),
-            "zh": clean(row["Facility_Zh"]),
+            "zh": zh_label,
             "cat": clean(row["Category_Zh"]),
         }
 
@@ -1081,7 +1135,7 @@ def build(from_dir: str | None, from_cache: bool) -> tuple[dict, dict]:
 
     fares = build_fares(fares_text, station_id, down_route)
     light_rail_by_station = build_light_rail(lr_text, stations)
-    mtr_bus_by_station = build_mtr_bus(bus_text, stations)
+    mtr_bus_by_station = build_mtr_bus(bus_text, stations, bus_stops_text)
 
     by_number = {value: key for key, value in station_id.items()}
     facilities: dict[str, list[dict]] = {code: [] for code in station_id}
