@@ -56,7 +56,7 @@ const GAP_SHOW_SEC = 60
 const PICK_GONE_MS = 8_000
 // Displayed headway (rounded to 1 decimal) at or under 4.0 min is busy.
 const BUSY_HEADWAY_MIN = 4.0
-const BUILD = { version: "0.9.4", commit: "dev" }
+const BUILD = { version: "0.9.5", commit: "dev" }
 
 const COLORS = { UP: "var(--up)", DOWN: "var(--down)" }
 
@@ -483,7 +483,20 @@ function loadAllStationsInfo() {
   return allStationsInfoPromise
 }
 
-const LANDMARK_CAT_MAP = { b: "building", s: "site", r: "street", t: "transport" }
+const LANDMARK_CAT_MAP = {
+  sc: "shopping_centre",
+  ho: "hotel",
+  cr: "culture_recreation",
+  gp: "government_public",
+  hc: "hospital_clinic",
+  ed: "education",
+  re: "residential",
+  b: "building",
+  t: "transport",
+  s: "site",
+  r: "street",
+  o: "other",
+}
 
 function expandAllLineInfo(code) {
   const raw = allStationsInfo?.stations?.[code]
@@ -495,12 +508,15 @@ function expandAllLineInfo(code) {
   })
   const exits = (raw.exits ?? []).map((ex) => {
     if (!Array.isArray(ex.landmarks) || !ex.landmarks.length) return ex
+    const isMtrMap = ex.lmSrc === "mtr-map"
     const landmarks = ex.landmarks.map((lm) => {
       if (!Array.isArray(lm)) return lm
-      const [n, c, m, en] = lm
-      return en
-        ? { n, c: LANDMARK_CAT_MAP[c] ?? c, m, en }
-        : { n, c: LANDMARK_CAT_MAP[c] ?? c, m }
+      const [n, c, third, en] = lm
+      const cat = LANDMARK_CAT_MAP[c] ?? c
+      if (isMtrMap) {
+        return en ? { n, c: cat, grid: third || null, en } : { n, c: cat, grid: third || null }
+      }
+      return en ? { n, c: cat, m: third, en } : { n, c: cat, m: third }
     })
     return { ...ex, landmarks }
   })
@@ -512,6 +528,12 @@ function expandAllLineInfo(code) {
     exits,
     lightRail: raw.lightRail ?? [],
     mtrBus: raw.mtrBus ?? [],
+    mapVer: raw.mapVer ?? null,
+    streets: raw.streets ?? [],
+    levels: raw.levels ?? [],
+    mapPlatforms: raw.mapPlatforms ?? [],
+    amenities: raw.amenities ?? [],
+    connected: raw.connected ?? [],
   }
 }
 

@@ -95,6 +95,12 @@ MIT 授權全文見上游 repo 的 `LICENSE`。使用或再分發時請保留本
 
 - 對應資料來自第 6 節嘅 data.gov.hk 無障礙 CSV（快照 2023-06-24）；只標示港鐵公開資料有列明出口編號嘅設施，冇標示唔代表該出口冇無障礙設施。
 
+### 7.4 港鐵公開街道圖與位置圖整理資料（全港鐵 98 站）
+
+- **來源**：港鐵公開網頁（<https://www.mtr.com.hk/ch/customer/services/system_map.html>）所列各站公開街道圖／位置圖 PDF（快照 **2027-01-01**），由 `tools/integrate_mtr_maps.py` 整合至 `data/stations-info.json` 與 `data/tml-stations-info.json`（並於整合驗證後移除暫存輸入檔）。
+- **內容與邊界**：涵蓋 98 站嘅出口清單、周邊地點與網格參考、周邊街道、樓層、月台方向、站內設施（已剔除未核實／低信心度項目）及連通轉乘通道提示；未覆蓋或屬 `nearest_exits=[]` 嘅出口繼續保留第 7.2 節之地政總署標籤作後備，座標與 `osmId` 繼續只來自第 7.1 節 OpenStreetMap。
+- **署名**：站卡底部顯示「出口與地點參考自港鐵公開街道圖／位置圖」，並按實際後備來源同時保留地政總署、OpenStreetMap 及 data.gov.hk 署名。本專案**不儲存或再分發港鐵 PDF 圖檔本身**。
+
 ## 8. 天氣資料（頁首天氣列，`assets/weather.js`）
 
 - **來源**：香港天文台（HKO）開放數據 API — `https://data.weather.gov.hk/weatherAPI/opendata/weather.php`，只使用 `dataType=fnd`（今日預測）與 `dataType=rhrread`（当前观测）兩組公開資料，`lang=tc`。端點回應 CORS `*`，由瀏覽器即時抓取（約每 20 分鐘一次，獨立於列車班次輪詢）。

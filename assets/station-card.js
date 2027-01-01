@@ -439,7 +439,15 @@ export function createStationCard({ host, strings, name, nameEn, order, estimate
         return `<span class="sc-tag" style="background:${escapeHtml(color)};color:${tagInk}">${escapeHtml(full)}</span>`
       })
       .join("")
-    const xferNote = t.xferNotes?.[code] ? `<span class="sc-xfer-note">（${escapeHtml(t.xferNotes[code])}）</span>` : ""
+    let xferNote = ""
+    if (info?.connected?.length) {
+      const notes = info.connected
+        .map(([, , , note]) => note)
+        .filter(Boolean)
+      if (notes.length) xferNote = `<span class="sc-xfer-note">${escapeHtml(notes.join("；"))}</span>`
+    } else if (t.xferNotes?.[code]) {
+      xferNote = `<span class="sc-xfer-note">（${escapeHtml(t.xferNotes[code])}）</span>`
+    }
     const lr = info?.lightRail ?? []
     const bus = info?.mtrBus ?? []
     if (!tags && !lr.length && !bus.length) return ""
@@ -540,10 +548,38 @@ export function createStationCard({ host, strings, name, nameEn, order, estimate
     )
   }
 
+  function levelLabelMap(info) {
+    const map = new Map()
+    for (const [code, zh] of info?.levels ?? []) {
+      if (code && zh) map.set(code, zh)
+    }
+    return map
+  }
+
   function facilitiesHtml(info) {
     const t = s()
     const items = info?.facilities ?? []
-    if (!items.length) return `<p class="sc-none">${escapeHtml(t.cardFacilitiesNone)}</p>`
+    const amenities = info?.amenities ?? []
+    if (!items.length && !amenities.length) return `<p class="sc-none">${escapeHtml(t.cardFacilitiesNone)}</p>`
+    const lvMap = levelLabelMap(info)
+    const amBlock = amenities.length
+      ? (() => {
+          const rows = amenities.map(([, label, locs]) => {
+            const tags = (locs ?? [])
+              .map(([lvCode, paid, near]) => {
+                const bits = []
+                if (lvCode) bits.push(lvMap.get(lvCode) ?? lvCode)
+                if (paid && t.cardPaidArea?.[paid]) bits.push(t.cardPaidArea[paid])
+                if (near && t.cardNearExits) bits.push(t.cardNearExits(near.replaceAll(",", "／")))
+                return bits.length ? `<span class="sc-am-tag">${escapeHtml(bits.join("・"))}</span>` : ""
+              })
+              .filter(Boolean)
+              .join("")
+            return `<li><span>${escapeHtml(label ?? "")}</span>${tags ? `<div class="sc-amenities-locs">${tags}</div>` : ""}</li>`
+          })
+          return `<details open class="sc-amenities"><summary>${escapeHtml(t.cardAmenitiesTitle)}<em>${amenities.length}</em></summary><ul>${rows.join("")}</ul></details>`
+        })()
+      : ""
     const groups = new Map()
     for (const item of items) {
       const key = item.g ?? ""
@@ -562,7 +598,7 @@ export function createStationCard({ host, strings, name, nameEn, order, estimate
     })
     const snapshot = openMeta?.snapshot ? t.cardSnapshot(openMeta.snapshot) : ""
     const paid = info?.paidAreaLift ? `<p class="sc-note">${escapeHtml(t.cardPaidLift)}</p>` : ""
-    return `${blocks.join("")}${paid}${snapshot ? `<p class="sc-note">${escapeHtml(snapshot)}</p>` : ""}`
+    return `${amBlock}${blocks.join("")}${paid}${snapshot ? `<p class="sc-note">${escapeHtml(snapshot)}</p>` : ""}`
   }
 
   // Compact inline wheelchair/accessibility icon for exit channel badges.
@@ -584,37 +620,89 @@ export function createStationCard({ host, strings, name, nameEn, order, estimate
     }).join("")}</span>`
   }
 
-  function exitPreviewText(exit) {
+  function exitPreviewCandidates(exit) {
     if (exit.name && exit.name !== `${exit.id} 出口`) {
-      return { kind: "name", text: exit.name }
+      return { kind: "name", text: exit.name, names: [] }
     }
     const lms = exit.landmarks ?? []
-    if (lms.length < 2) return null
-    const preferred = lms.filter((l) => l.c === "building" || l.c === "site")
-    const ordered = preferred.length ? [...preferred, ...lms.filter((l) => l.c !== "building" && l.c !== "site")] : lms
-    const picks = []
+    const isMtrMap = exit.lmSrc === "mtr-map"
+    if (isMtrMap ? lms.length < 1 : lms.length < 2) return null
+    const preferred = isMtrMap
+      ? lms
+      : lms.filter((l) => l.c === "building" || l.c === "site")
+    const ordered = preferred.length
+      ? [...preferred, ...lms.filter((l) => !preferred.includes(l))]
+      : lms
+    const names = []
     for (const l of ordered) {
-      if (l?.n && !picks.includes(l.n)) {
-        picks.push(l.n)
-        if (picks.length >= 2) break
-      }
+      if (l?.n && !names.includes(l.n)) names.push(l.n)
     }
-    return picks.length >= 2 ? { kind: "preview", text: picks.join(" · ") } : null
+    if (!names.length) return null
+    if (isMtrMap && names.length === 1) {
+      return { kind: "preview", text: names[0], names }
+    }
+    if (names.length < 2) return null
+    return { kind: "preview", text: names.slice(0, 2).join(" · "), names }
   }
 
-  function landmarksHtml(exit) {
+  function resolveExitPreviews(exits) {
+    const initial = exits.map((ex) => exitPreviewCandidates(ex))
+    const counts = new Map()
+    for (const c of initial) {
+      if (c?.kind === "preview") counts.set(c.text, (counts.get(c.text) ?? 0) + 1)
+    }
+    const resolved = initial.map((c) => {
+      if (!c) return null
+      if (c.kind === "name" || counts.get(c.text) === 1) return { kind: c.kind, text: c.text }
+      // Try swapping the 2nd landmark to disambiguate exits sharing their top-2.
+      for (let j = 2; j < Math.min(c.names.length, 6); j += 1) {
+        const alt = `${c.names[0]} · ${c.names[j]}`
+        if (!counts.has(alt)) {
+          counts.set(alt, 1)
+          return { kind: "preview", text: alt }
+        }
+      }
+      return null
+    })
+    return resolved
+  }
+
+  function landmarksHtml(exit, info) {
     const t = s()
+    const isMtrMap = exit.lmSrc === "mtr-map"
     const rows = (exit.landmarks ?? []).map((landmark) => {
       const catText = t.cardLandmarkCat?.[landmark.c]
       const cat = catText ? `<b class="sc-lm-cat">${escapeHtml(catText)}</b>` : ""
       const en = landmark.en ? `<i>${escapeHtml(landmark.en)}</i>` : ""
-      return `<li>${cat}<span>${escapeHtml(landmark.n)}</span>${en}<em>${escapeHtml(t.cardDist(landmark.m))}</em></li>`
+      const meta = isMtrMap
+        ? (landmark.grid && t.cardGridRef ? t.cardGridRef(landmark.grid) : "")
+        : (landmark.m != null ? t.cardDist(landmark.m) : "")
+      const metaEl = meta ? `<em>${escapeHtml(meta)}</em>` : ""
+      return `<li>${cat}<span>${escapeHtml(landmark.n)}</span>${en}${metaEl}</li>`
     })
     if (!rows.length) return ""
-    const hint = t.cardExitLandmarkDisclaimer
-      ? `<p class="sc-lm-hint">${escapeHtml(t.cardExitLandmarkDisclaimer)}</p>`
-      : ""
+    const hintText = isMtrMap
+      ? (t.cardExitMtrMapNote ? t.cardExitMtrMapNote(info?.mapVer?.[0]) : "")
+      : (t.cardExitLandmarkDisclaimer ?? "")
+    const hint = hintText ? `<p class="sc-lm-hint">${escapeHtml(hintText)}</p>` : ""
     return `${hint}<ul class="sc-landmarks">${rows.join("")}</ul>`
+  }
+
+  function streetsHtml(info) {
+    const t = s()
+    const streets = info?.streets ?? []
+    if (!streets.length) return ""
+    const chips = streets
+      .map(([zh, en]) => {
+        const blob = normalizeQuery(`${zh} ${en ?? ""}`)
+        const enEl = en ? `<i>${escapeHtml(en)}</i>` : ""
+        return `<li class="sc-street-chip" data-search="${escapeHtml(blob)}">${escapeHtml(zh)}${enEl}</li>`
+      })
+      .join("")
+    return (
+      `<details class="sc-streets"><summary><span>${escapeHtml(t.cardStreetsTitle(streets.length))}</span></summary>` +
+      `<ul class="sc-street-chips">${chips}</ul></details>`
+    )
   }
 
   function exitsHtml(info) {
@@ -622,6 +710,7 @@ export function createStationCard({ host, strings, name, nameEn, order, estimate
     const exits = info?.exits ?? []
     if (!exits.length) return `<p class="sc-none">${escapeHtml(t.cardExitsNone)}</p>`
     const hasLandmarks = exits.some((e) => (e.landmarks ?? []).length > 0)
+    const streets = streetsHtml(info)
     if (!hasLandmarks) {
       const cells = exits.map((exit) => {
         const badge = exitBadgeHtml(exit.id, t.cardExitLabel(exit.id), escapeHtml)
@@ -631,35 +720,29 @@ export function createStationCard({ host, strings, name, nameEn, order, estimate
         const acc = badgesHtml(exit.accessible)
         return `<li class="sc-exit-cell" data-exit="${escapeHtml(exit.id)}"><div class="sc-exit-cell-head">${badge}${label}</div>${acc}</li>`
       })
-      return `<ul class="sc-exit-grid">${cells.join("")}</ul><p class="sc-note">${escapeHtml(t.cardExitNote)}</p>`
+      return `<ul class="sc-exit-grid">${cells.join("")}</ul>${streets}<p class="sc-note">${escapeHtml(t.cardExitNote)}</p>`
     }
-    // Count duplicate derived previews among unnamed exits in the same station.
-    const candidates = exits.map((exit) => exitPreviewText(exit))
-    const previewCounts = new Map()
-    for (const c of candidates) {
-      if (c?.kind === "preview") {
-        previewCounts.set(c.text, (previewCounts.get(c.text) ?? 0) + 1)
-      }
-    }
+    const resolved = resolveExitPreviews(exits)
     const rows = exits.map((exit, index) => {
       const panelId = `sc-lm-${index}`
       const lmCount = (exit.landmarks ?? []).length
-      const cand = candidates[index]
+      const pick = resolved[index]
       let label = ""
-      if (cand?.kind === "name") {
-        label = `<span class="sc-exit-name">${escapeHtml(cand.text)}</span>`
-      } else if (cand?.kind === "preview" && previewCounts.get(cand.text) === 1) {
-        label = `<span class="sc-exit-preview">${escapeHtml(cand.text)}</span>`
-      } else if (lmCount > 0 && t.cardExitRefCount) {
-        label = `<span class="sc-exit-ref">${escapeHtml(t.cardExitRefCount(lmCount))}</span>`
+      if (pick?.kind === "name") {
+        label = `<span class="sc-exit-name">${escapeHtml(pick.text)}</span>`
+      } else if (pick?.kind === "preview") {
+        label = `<span class="sc-exit-preview">${escapeHtml(pick.text)}</span>`
+      } else if (lmCount > 0) {
+        const refFn = exit.lmSrc === "mtr-map" ? (t.cardExitPlaceCount ?? t.cardExitRefCount) : t.cardExitRefCount
+        if (refFn) label = `<span class="sc-exit-ref">${escapeHtml(refFn(lmCount))}</span>`
       }
       const badge = exitBadgeHtml(exit.id, t.cardExitLabel(exit.id), escapeHtml)
-      const lm = landmarksHtml(exit)
+      const lm = landmarksHtml(exit, info)
       const searchBlob = normalizeQuery(
         `${exit.id} ${exit.name ?? ""} ${exit.nameEn ?? ""} ${(exit.landmarks ?? []).map((l) => `${l.n} ${l.en ?? ""}`).join(" ")}`,
       )
       if (!lm) {
-        const emptyHint = `<span class="sc-exit-empty">${escapeHtml(exit.src !== "osm" ? t.cardExitNoCoordShort : t.cardExitLandmarksNoneShort)}</span>`
+        const emptyHint = `<span class="sc-exit-empty">${escapeHtml(exit.src === "mtr-bf" ? t.cardExitNoCoordShort : t.cardExitLandmarksNoneShort)}</span>`
         return (
           `<li class="sc-exit-item" data-exit="${escapeHtml(exit.id)}" data-search="${escapeHtml(searchBlob)}">` +
           `<div class="sc-exit-head sc-exit-head-compact">${badge}${label || emptyHint}${badgesHtml(exit.accessible)}</div>` +
@@ -678,35 +761,66 @@ export function createStationCard({ host, strings, name, nameEn, order, estimate
       `<input type="search" class="sc-filter" aria-label="${escapeHtml(t.cardExitsFilterLabel)}" placeholder="${escapeHtml(t.cardExitsFilterPlaceholder)}" autocomplete="off">` +
       `<p class="sc-filter-none" hidden>${escapeHtml(t.cardExitsFilterNone)}</p>` +
       `<ul class="sc-exit-list">${rows.join("")}</ul>` +
+      `${streets}` +
       `<p class="sc-note">${escapeHtml(t.cardExitNote)}</p>`
     )
   }
 
-  function platformsHtml(code, platforms) {
-    if (!platforms) return ""
+  function formatLevelChip([code, zh]) {
+    const isShortCode = /^[A-Z0-9/+]{1,4}$/.test(code)
+    if (isShortCode && code !== zh) {
+      return `<span class="sc-level-chip"><b>${escapeHtml(code)}</b>${escapeHtml(zh)}</span>`
+    }
+    return `<span class="sc-level-chip">${escapeHtml(zh)}</span>`
+  }
+
+  function platformsHtml(code, platforms, info) {
     const t = s()
     const labels = typeof dirLabels === "function" ? dirLabels() : null
     const rows = []
     let hasDual = false
-    for (const [dir, , fallbackKey] of DIRS) {
-      const list = platforms[dir] ?? []
-      if (!list.length) continue
-      if (list.some((p) => String(p).includes("/"))) hasDual = true
-      const dirLabel = labels?.[dir] ?? t[fallbackKey]
-      rows.push(
-        `<span class="sc-plat-row"><span class="sc-arrow" data-dir="${dir}" aria-hidden="true">${dir === "UP" ? "▲" : "▼"}</span>` +
-        `<span>${escapeHtml(dirLabel)}：<b>${escapeHtml(t.cardPlatNum(list.join(" / ")))}</b></span></span>`,
-      )
+    if (platforms) {
+      for (const [dir, , fallbackKey] of DIRS) {
+        const list = platforms[dir] ?? []
+        if (!list.length) continue
+        if (list.some((p) => String(p).includes("/"))) hasDual = true
+        const dirLabel = labels?.[dir] ?? t[fallbackKey]
+        rows.push(
+          `<span class="sc-plat-row"><span class="sc-arrow" data-dir="${dir}" aria-hidden="true">${dir === "UP" ? "▲" : "▼"}</span>` +
+          `<span>${escapeHtml(dirLabel)}：<b>${escapeHtml(t.cardPlatNum(list.join(" / ")))}</b></span></span>`,
+        )
+      }
     }
     const termCfg = typeof termini === "function" ? termini(code) : null
     const notes = []
     if (termCfg?.platforms === 1) notes.push(t.cardPlatSingleTurn)
     if (hasDual) notes.push(t.cardPlatDualSide)
-    if (!rows.length && !notes.length) return ""
+    const levels = info?.levels ?? []
+    const levelsHtml = levels.length
+      ? `<div class="sc-levels"><span class="sc-levels-lbl">${escapeHtml(t.cardLevelsTitle)}</span>${levels.map(formatLevelChip).join("")}</div>`
+      : ""
+    const mapPlats = info?.mapPlatforms ?? []
+    const lvMap = levelLabelMap(info)
+    const mapPlatsHtml = mapPlats.length > 0 && (mapPlats.length > 2 || levels.length > 2)
+      ? (() => {
+          const items = mapPlats
+            .map(([num, line, dirZh, lvCode]) => {
+              const lineTag = line && t.lineNames?.[line]
+                ? `<span class="sc-am-tag">${escapeHtml(t.lineNames[line])}</span>`
+                : (line ? `<span class="sc-am-tag">${escapeHtml(line)}</span>` : "")
+              const lvlText = lvCode ? (lvMap.get(lvCode) ?? lvCode) : ""
+              return `<li><span class="sc-mp-num">${escapeHtml(num || "—")}</span>${lineTag}<span>${escapeHtml(dirZh || "")}</span>${lvlText ? `<span class="sc-mp-lvl">${escapeHtml(lvlText)}</span>` : ""}</li>`
+            })
+            .join("")
+          return `<details class="sc-map-plats"><summary>${escapeHtml(t.cardAllPlatsTitle(mapPlats.length))}</summary><ul>${items}</ul></details>`
+        })()
+      : ""
+    if (!rows.length && !notes.length && !levelsHtml && !mapPlatsHtml) return ""
     return (
       `<section class="sc-plats"><h3>${escapeHtml(t.cardPlatTitle)}</h3>` +
       (rows.length ? `<p class="sc-plat-info">${rows.join("")}</p>` : "") +
       (notes.length ? `<p class="sc-plat-note">${escapeHtml(notes.join(" · "))}</p>` : "") +
+      `${levelsHtml}${mapPlatsHtml}` +
       `</section>`
     )
   }
@@ -715,13 +829,14 @@ export function createStationCard({ host, strings, name, nameEn, order, estimate
   // drawing and a PDF mark, so the card is readable before it is opened. No
   // image is fetched and nothing of MTR's is redistributed - the card only
   // links to MTR's own file.
-  function pdfCard(href, label, art) {
+  function pdfCard(href, label, art, ver) {
     const t = s()
     if (typeof href !== "string" || !/^https:\/\//.test(href)) return ""
+    const verEl = ver ? `<span class="sc-pdf-ver">${escapeHtml(ver)}</span>` : ""
     return (
       `<a class="sc-pdf" href="${escapeHtml(href)}" target="_blank" rel="noopener">` +
       `<span class="sc-pdf-art" aria-hidden="true">${art}</span>` +
-      `<span class="sc-pdf-text"><b>${escapeHtml(label)}</b><i>${escapeHtml(t.cardPdfBadge)}</i></span>` +
+      `<span class="sc-pdf-text"><b>${escapeHtml(label)}</b><span><i>${escapeHtml(t.cardPdfBadge)}</i>${verEl}</span></span>` +
       `</a>`
     )
   }
@@ -730,7 +845,9 @@ export function createStationCard({ host, strings, name, nameEn, order, estimate
     const t = s()
     const links = info?.links
     if (!links) return ""
-    const cards = pdfCard(links.layoutZh, t.cardPdfLayout, ART.layout) + pdfCard(links.mapZh, t.cardPdfMap, ART.map)
+    const cards =
+      pdfCard(links.layoutZh, t.cardPdfLayout, ART.layout, info?.mapVer?.[1]) +
+      pdfCard(links.mapZh, t.cardPdfMap, ART.map, info?.mapVer?.[0])
     const minor = [
       ["layoutEn", t.cardPdfLayoutEn],
       ["mapEn", t.cardPdfMapEn],
@@ -746,9 +863,11 @@ export function createStationCard({ host, strings, name, nameEn, order, estimate
 
   function sourcesHtml() {
     const t = s()
+    const mtrSnap = openMeta?.mtrMapsSnapshot
     const lands = openMeta?.attribution?.landsd?.notice
     const osm = openMeta?.attribution?.osm?.notice
     const parts = []
+    if (mtrSnap && t.cardSourceMtrMap) parts.push(escapeHtml(t.cardSourceMtrMap))
     if (lands) parts.push(`${escapeHtml(t.cardSourceLandsd)}（${escapeHtml(lands)}）`)
     if (osm) parts.push(`${escapeHtml(t.cardSourceOsm)}（${escapeHtml(osm)}）`)
     if (openFares && t.cardSourceOpenData) parts.push(escapeHtml(t.cardSourceOpenData))
@@ -771,7 +890,7 @@ export function createStationCard({ host, strings, name, nameEn, order, estimate
     const hasExits = Boolean(info?.exits?.length)
     const hasExitLandmarks = hasExits && info.exits.some((e) => (e.landmarks ?? []).length > 0)
     const exitsTitle = hasExitLandmarks ? t.cardExitsTitle : t.cardExitsTitleNoLm
-    const hasFac = Boolean(info?.facilities?.length)
+    const hasFac = Boolean(info?.facilities?.length || info?.amenities?.length)
     return (
       `<div class="scard-head" data-ink="${aaPal.darkInk ? "dark" : "light"}">` +
       `<div class="scard-names"><b id="scard-title">${escapeHtml(name(code))}${singleTag}</b><span>${escapeHtml(nameEn(code))}</span></div>` +
@@ -781,7 +900,7 @@ export function createStationCard({ host, strings, name, nameEn, order, estimate
       `<div class="scard-body">` +
       transitHtml(code, info) +
       `<section class="sc-trains"><h3>${escapeHtml(t.cardTrainsTitle)}</h3><div class="scard-trains"></div></section>` +
-      platformsHtml(code, platforms) +
+      platformsHtml(code, platforms, info) +
       fareSectionHtml(code) +
       (hasExits ? `<section class="sc-exits"><h3>${escapeHtml(exitsTitle)}</h3>${exitsHtml(info)}</section>` : "") +
       (hasFac ? `<section class="sc-fac"><h3>${escapeHtml(t.cardFacilities)}</h3>${facilitiesHtml(info)}</section>` : "") +
@@ -832,9 +951,28 @@ export function createStationCard({ host, strings, name, nameEn, order, estimate
         panel.hidden = true
       }
     }
+    const streetChips = [...host.querySelectorAll(".sc-street-chip")]
+    let streetShown = 0
+    for (const chip of streetChips) {
+      const hit = !needle || (chip.dataset.search ?? "").includes(needle)
+      chip.hidden = !hit
+      if (hit) streetShown += 1
+    }
+    const streetsDetails = host.querySelector(".sc-streets")
+    if (streetsDetails) {
+      if (needle && streetShown > 0) {
+        streetsDetails.hidden = false
+        streetsDetails.open = true
+      } else if (needle) {
+        streetsDetails.hidden = true
+        streetsDetails.open = false
+      } else {
+        streetsDetails.hidden = false
+      }
+    }
     const none = host.querySelector(".sc-filter-none")
     if (none) {
-      none.hidden = shown > 0
+      none.hidden = shown > 0 || streetShown > 0
       none.textContent = t.cardExitsFilterNone
     }
   }

@@ -1334,6 +1334,23 @@ check(contrastRatio("#ffffff", STATION_COLORS.MEF.bg) > 3 && contrastRatio("#fff
       STRINGS.tc.cardExitsTitle !== STRINGS.tc.cardExitsTitleNoLm,
     "cardExitsTitle and cardExitsTitleNoLm must be distinct non-empty titles",
   )
+
+  // v0.9.5: 12 landmark categories and full 98-station MTR system map coverage.
+  const expectedLmCats = [
+    "shopping_centre", "hotel", "culture_recreation", "government_public",
+    "hospital_clinic", "education", "residential", "building",
+    "transport", "site", "street", "other",
+  ]
+  for (const cat of expectedLmCats) {
+    check(typeof STRINGS.tc.cardLandmarkCat?.[cat] === "string" && STRINGS.tc.cardLandmarkCat[cat].length > 0, `cardLandmarkCat.${cat} missing`)
+  }
+  check(/^\d{4}-\d{2}-\d{2}$/.test(allInfoJson.meta?.mtrMapsSnapshot ?? ""), "allInfoJson.meta.mtrMapsSnapshot must be a date")
+  const allInfoEntries = Object.values(allInfoJson.stations ?? {})
+  check(
+    allInfoEntries.length === 98 &&
+      allInfoEntries.every((st) => Array.isArray(st.levels) && st.levels.length > 0 && Array.isArray(st.mapPlatforms) && st.mapPlatforms.length > 0),
+    "allInfoJson must carry levels and mapPlatforms for all 98 stations",
+  )
 }
 
 if (failed) process.exit(1)

@@ -7,7 +7,7 @@
 ```
 mtr-traffic/
 ├── index.html                 # 單頁入口（防閃白主題預載、頁首 10 綫切換列、工具列、警訊列、SVG 動態圖、頁尾）
-├── sw.js                      # Service Worker（mtr-traffic-shell-v20，網絡優先＋3 秒快取後備，預快取全 10 綫設定與車站色／全 98 站地政總署出口地標資料；tools/fixtures 永不入快取）
+├── sw.js                      # Service Worker（mtr-traffic-shell-v21，網絡優先＋3 秒快取後備，預快取全 10 綫設定與車站色／全 98 站公開車站圖則與地標資料；tools/fixtures 永不入快取）
 ├── site.webmanifest           # PWA 設定
 ├── wrangler.jsonc             # Cloudflare Workers Static Assets 設定
 ├── assets/
@@ -16,7 +16,7 @@ mtr-traffic/
 │   ├── line-meta.js           # 純函式：10 綫港鐵標準色、WCAG 主題調色盤、全綫轉乘表、Y 型分岔與可摺疊馬場並聯 DAG 佈局引擎（最小行距 72px）
 │   ├── station-colors.js      # 全港鐵 98 站公開顏色（保留 TML 27 站）+ capsuleColor() 與 cardHeaderPalette() WCAG AA 保護（CC BY-SA 4.0，見 NOTICE 第 5 節）
 │   ├── train-schedule.js      # 純函式：全綫到站時間與三級折返推算
-│   ├── station-card.js        # 車站卡：WCAG AA 馬賽克頂欄、實測各方向月台與單月台／雙側月台提示、上一站／下一站切換、全綫轉乘、7 欄重鐵與 4 欄機場快綫公開票價、出口與無障礙設施、官方 PDF
+│   ├── station-card.js        # 車站卡：WCAG AA 馬賽克頂欄、實測各方向月台與樓層／全月台摺疊列表、上一站／下一站 DAG 切換、全綫轉乘與連通站、公開票價、12 類出口地點與周邊街道搜尋、站內設施／無障礙、官方 PDF（含版本標記）
 │   ├── strings.js             # 繁體中文介面字串與 ~N km 格式化
 │   ├── helpers.js             # 共用純函式（讀數鍵、路綫 URL/偏好解析、日／夜主題解析、NFKC 搜尋正規化、Escape、localStorage 包裝）
 │   ├── own-readings.js        # 站牌讀數與畫面列車對應
@@ -34,14 +34,15 @@ mtr-traffic/
 ├── data/
 │   ├── lines/                 # 全港鐵 10 條重鐵綫設定（index.json + 10 個 <line>.json，僅含公開站名／座標／隧道與公開 API 先驗行車時間）
 │   ├── station-colors.json    # 全港鐵 98 個獨立車站公開代表色（維基百科 CC BY-SA 4.0，見 NOTICE 第 5 節）
-│   ├── stations-info.json     # 全港鐵 10 綫 98 站精簡詳情（目錄化無障礙設施、10 綫公開票價、OSM 出口、實測 121 站點月台、輕鐵／接駁巴士與官方 PDF，見 NOTICE 第 6、7 節）
+│   ├── stations-info.json     # 全港鐵 10 綫 98 站詳情（目錄化無障礙設施、10 綫公開票價、出口／12 類地點與網格參考、樓層／全月台／站內設施／街道、實測 121 站點月台、輕鐵／接駁巴士與官方 PDF，見 NOTICE 第 6、7 節）
 │   ├── tml-network.json       # TML 向下兼容 27 站座標與 route（MIT）
 │   ├── tml-track.json         # TML OSM 站距（ODbL）
-│   ├── tml-stations-info.json # TML 完整車站卡靜態資料（另含地政總署出口地標標籤，見 NOTICE 第 6、7 節）
+│   ├── tml-stations-info.json # TML 完整車站卡靜態資料（同步整合全 98 站公開圖則出口、地點、樓層與街道，見 NOTICE 第 6、7 節）
 │   └── config.json            # 可選 feedProxy URL（預設空字串）
 ├── worker/                    # 可選 Cloudflare Worker（合併站點 API 請求）
 └── tools/                     # 資料建置與靜態／模型／API 驗證腳本
     ├── build_all_stations_info.py # 從公開 CSV／維基百科／OSM／10 日實錄重建 station-colors.json 與 stations-info.json
+    ├── integrate_mtr_maps.py  # 將港鐵公開街道圖／位置圖整理資料整合至 stations-info.json 與 tml-stations-info.json
     ├── audit-replay.mjs       # 黃金考卷離線重放審計（--line <CODE>，DAG 10 條物理公理）
     └── fixtures/              # 公開 API 錄影考卷（TML 8 段 + multiline 9 段，只作 CI 離線測試，**永不**入 sw 快取）
 ```
