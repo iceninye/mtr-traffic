@@ -2,6 +2,28 @@
 
 所有重要改動都會記錄喺此檔。
 
+## [0.9.5] - 2027-01-01
+
+直接讀取 repo 內暫存嘅全港鐵 98 站公開街道圖／位置圖整理檔（`tmp/mtr_maps.app.min.json`），透過 `tools/integrate_mtr_maps.py` 整合入 `data/stations-info.json` 與 `data/tml-stations-info.json`，完成驗證後已刪除該暫存檔；同步升版至 **`v0.9.5`** / **`mtr-traffic-shell-v21`**。
+
+### 全港鐵 98 站出口、地點、樓層、月台與設施整合
+- **覆蓋率**：全部 **98/98 個車站**、**596 個出口**（`mtr-map` 560 個出口 / **7,856 條出口–地點連結**、`landsd` 後備 30 個出口 / **146 條地標**（如 `DIS A`、`RAC A/B/C`）；無地點出口僅 6 個：`KOW A, B, E2, E3, E6`、`KWT D2`）。
+- **重點車站補正**：`KSR B/C` 標記現已關閉、`SUN A` 補齊 21 項地點、`AIR` 補齊 10 個出口（`A–G, J–L`）、`ETS` 改為 `J`（與官方街道圖一致）、`LOW` 為 `A`、`LMC` 為 `A`；`CAB F`、`HUH C`、`KOW E`、`TSW A` 併入 `X1` 子出口以維持零大堂分叉違規。
+- **保留權威欄位**：OSM 出口座標／`osmId`、`data.gov.hk` 無障礙設施、官方票價矩陣、輕鐵／港鐵接駁巴士、10 日實錄月台編號及 `data/station-colors.json`（0 差異）。
+- **過濾低品質項目**：剔除 `location_map.facilities` 內 `未核實`／`未確認` 及低信心度條目，保留 `12` 類真實地點標籤及合法短名（如 `1881`、`H8`、`K11`、`KOHO`）。
+- **檔案體積**：`data/stations-info.json` `852,289 bytes`（上限 `950 KB`）、`data/tml-stations-info.json` `358,769 bytes`（上限 `400 KB`）；27 個共用屯馬綫車站之出口、樓層與街道完全一致。
+
+### 車站卡介面升級（`assets/station-card.js`、`assets/app.js`、`assets/strings.js`、`assets/app.css`）
+- 擴充 `LANDMARK_CAT_MAP` 及 `cardLandmarkCat` 至全部 **12 類**（商場、酒店、文娛、公共、醫療、學校、住宅、大廈、交通、地點、街道、其他）。
+- 出口清單支援 `mtr-map` 網格參考（`grid`）與 `landsd` 距離（`m`）雙模式顯示，新增周邊街道膠囊區並納入站內搜尋（輸入街名即時篩選並自動展開 `.sc-streets`）。
+- 站卡新增 **樓層列表（`.sc-levels`）**、**全月台摺疊列表（`.sc-map-plats`）**、**站內設施付費區／鄰近出口標示（`.sc-amenities-locs`）**、**地下通道連通轉乘提示**（`CEN↔HOK`、`TST↔ETS`、`KOW↔AUS`）及 **官方 PDF 版本標記（`.sc-pdf-ver`）**。
+- 站卡底部來源列同步顯示港鐵公開街道圖／位置圖，並保留地政總署、OpenStreetMap 及 data.gov.hk 署名。
+
+### 快取、驗證與清理
+- 已刪除暫存檔 `tmp/mtr_maps.app.min.json`（`tmp/` 目錄已移除）。
+- `sw.js` 升至 **`mtr-traffic-shell-v21`**（不含 `tmp/` 或 `tools/fixtures/`）；`assets/app.js` `BUILD.version` 升至 `"0.9.5"`。
+- 同步更新 `tools/validate_sw.mjs`、`tools/validate_data.mjs`（加入 `tmp/mtr_maps.app.min.json` 不存在斷言、12 類地點與 `grid`/`m` 雙模校驗、98/98 `levels`/`mapPlatforms`、零 `未核實`/`未確認` 及 27 共用站一致性）、`tools/validate_model.mjs`、`docs/DATA.md`、`docs/APP.md` 與 `NOTICE.md`。
+
 ## [0.9.4] - 2026-12-28
 
 PR #18（`v0.9.3`／`mtr-traffic-shell-v19`）合併上線後，針對全量獨立體檢發現嘅 **全部 5 大項資料與導航問題** 進行根治，並升版至 **`v0.9.4`** / **`mtr-traffic-shell-v20`** 確保已安裝 PWA 自動更新快取與新資料。

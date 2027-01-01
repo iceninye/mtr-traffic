@@ -1,6 +1,6 @@
 // Static data checks: the network, the OSM track distances and the config.
 //   node tools/validate_data.mjs
-import { readFileSync, readdirSync } from "node:fs"
+import { existsSync, readFileSync, readdirSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 import { join } from "node:path"
 
@@ -53,9 +53,11 @@ check(config.feedProxy === "" || /^https:\/\//.test(config.feedProxy), "feedProx
 const info = read("data/tml-stations-info.json")
 check(info.meta?.version === 2, "station info must declare version 2")
 check(info.meta?.line === "TML", "station info is for the Tuen Ma Line")
-for (const key of ["snapshot", "osmSnapshot", "landsdSnapshot", "builtAt"]) {
+for (const key of ["snapshot", "osmSnapshot", "landsdSnapshot", "mtrMapsSnapshot", "builtAt"]) {
   check(/^\d{4}-\d{2}-\d{2}$/.test(info.meta?.[key] ?? ""), `station info meta.${key} must be a date`)
 }
+// The staging dump must be deleted after integration.
+check(!existsSync(join(root, "tmp/mtr_maps.app.min.json")), "tmp/mtr_maps.app.min.json must be deleted after integration")
 // The notices are the ones the sources ask for, word for word.
 check(info.meta?.attribution?.landsd?.notice === "Map from Lands Department", "the Lands Department notice must read exactly \"Map from Lands Department\"")
 check(/^https:\/\//.test(info.meta?.attribution?.landsd?.terms ?? ""), "the Lands Department terms link is missing")
@@ -65,7 +67,11 @@ const infoCodes = Object.keys(info.stations ?? {})
 check(infoCodes.length === 27 && codes.every((code) => infoCodes.includes(code)), "station info must cover exactly the 27 network stations")
 const groups = new Set(["AJ", "MJ", "HJ", "VJ"])
 const badges = new Set(["level", "ramp", "lift", "wheelchair-platform", "wheelchair-aid", "vertical-platform"])
-const landmarkCategories = new Set(["building", "site", "street", "transport"])
+const landmarkCategories = new Set([
+  "building", "site", "street", "transport",
+  "shopping_centre", "hotel", "culture_recreation", "government_public",
+  "hospital_clinic", "education", "residential", "other",
+])
 const pdfPath = /^https:\/\/www\.mtr\.com\.hk\/archive\/(ch|en)\/services\/(layouts|maps)\/[a-z]{3}\.pdf$/
 for (const code of infoCodes) {
   const station = info.stations[code]
@@ -95,8 +101,8 @@ for (const code of infoCodes) {
   }
   check(typeof station.paidAreaLift === "boolean", `station info ${code} needs paidAreaLift`)
 
-  // Exits: OSM nodes carry coordinates, the letters MTR lists without an OSM
-  // node carry none, and no coordinates are ever invented for them.
+  // Exits: OSM nodes carry coordinates, MTR-only exits carry none, and no
+  // coordinates are ever invented for them.
   const exits = station.exits ?? []
   check(Array.isArray(exits) && exits.length >= 1, `station info ${code} must list at least one exit`)
   const exitIds = new Set()
@@ -106,7 +112,7 @@ for (const code of infoCodes) {
     exitIds.add(exit.id)
     check(typeof exit.name === "string" && exit.name.length > 0, `station info ${code} exit ${exit.id} needs a name`)
     check(exit.nameEn === null || typeof exit.nameEn === "string", `station info ${code} exit ${exit.id} nameEn must be a string or null`)
-    check(exit.src === "osm" || exit.src === "mtr-bf", `station info ${code} exit ${exit.id} has an unknown source ${exit.src}`)
+    check(exit.src === "osm" || exit.src === "mtr-bf" || exit.src === "mtr-map", `station info ${code} exit ${exit.id} has an unknown source ${exit.src}`)
     if (exit.src === "osm") {
       check(Number.isFinite(exit.lat) && Number.isFinite(exit.lng), `station info ${code} exit ${exit.id} needs coordinates`)
       check(exit.lat > 22.1 && exit.lat < 22.6 && exit.lng > 113.8 && exit.lng < 114.5, `station info ${code} exit ${exit.id} is outside Hong Kong`)
@@ -116,13 +122,21 @@ for (const code of infoCodes) {
     }
     check(Array.isArray(exit.accessible) && exit.accessible.every((badge) => badges.has(badge)), `station info ${code} exit ${exit.id} has an unknown accessibility badge`)
     check(exit.landmarks === undefined || Array.isArray(exit.landmarks), `station info ${code} exit ${exit.id} landmarks must be an array`)
+    const isMtrMap = exit.lmSrc === "mtr-map"
+    if (exit.lmSrc !== undefined) {
+      check(exit.lmSrc === "mtr-map" || exit.lmSrc === "landsd", `station info ${code} exit ${exit.id} unknown lmSrc ${exit.lmSrc}`)
+    }
     for (const landmark of exit.landmarks ?? []) {
       check(typeof landmark.n === "string" && landmark.n.length > 0, `station info ${code} exit ${exit.id} has a landmark without a name`)
       check(landmarkCategories.has(landmark.c), `station info ${code} exit ${exit.id} landmark ${landmark.n} has an unknown category ${landmark.c}`)
-      check(Number.isInteger(landmark.m) && landmark.m > 0 && landmark.m <= 400, `station info ${code} exit ${exit.id} landmark ${landmark.n} distance ${landmark.m} is out of range`)
+      if (isMtrMap) {
+        check(typeof landmark.grid === "string", `station info ${code} exit ${exit.id} landmark ${landmark.n} grid must be a string`)
+      } else {
+        check(Number.isInteger(landmark.m) && landmark.m > 0 && landmark.m <= 400, `station info ${code} exit ${exit.id} landmark ${landmark.n} distance ${landmark.m} is out of range`)
+        check(!/^[A-Z0-9]{1,4}$/.test(landmark.n), `station info ${code} exit ${exit.id} landmark ${landmark.n} looks like a facility code, not a name`)
+      }
       check(landmark.en === undefined || typeof landmark.en === "string", `station info ${code} exit ${exit.id} landmark ${landmark.n} en must be a string`)
       check(!/&#|&[a-z]+;/i.test(`${landmark.n} ${landmark.en ?? ""}`), `station info ${code} exit ${exit.id} landmark ${landmark.n} still carries an HTML entity`)
-      check(!/^[A-Z0-9]{1,4}$/.test(landmark.n), `station info ${code} exit ${exit.id} landmark ${landmark.n} looks like a facility code, not a name`)
     }
     check(!/&#|&[a-z]+;/i.test(`${exit.name} ${exit.nameEn ?? ""}`), `station info ${code} exit ${exit.id} still carries an HTML entity`)
     check(!/[０-９Ａ-Ｚａ-ｚ]/.test(`${exit.name} ${exit.nameEn ?? ""}`), `station info ${code} exit ${exit.id} carries unnormalized full-width ASCII`)
@@ -151,7 +165,7 @@ const exitSet = (code) => new Set((info.stations[code]?.exits ?? []).map((e) => 
 check(exitSet("MEF").has("A"), "MEF (Mei Foo) must include Exit A")
 check(exitSet("AUS").has("A") && exitSet("AUS").has("F") && ![...exitSet("AUS")].some((id) => /^[G-N]/.test(id)) && !exitSet("AUS").has("B"), "AUS (Austin) must keep A-F only without HSR G-N or bare B")
 check(!exitSet("HOM").has("B") && exitSet("HOM").has("B1"), "HOM (Ho Man Tin) must not list bare concourse B")
-for (const id of ["J4", "L1", "L3", "L5", "L6", "N2", "N5"]) {
+for (const id of ["J", "L1", "L3", "L5", "L6", "N2", "N5"]) {
   check(exitSet("ETS").has(id), `ETS (East Tsim Sha Tsui) must include subway Exit ${id}`)
 }
 check(![...exitSet("ETS")].some((id) => /^[A-HR]/.test(id)), "ETS must not leak TST A-H/R exits")
@@ -188,9 +202,9 @@ check(allExits.length >= 150, `only ${allExits.length} exits in total, expected 
 check(withCoords >= 150, `only ${withCoords} exits carry coordinates, expected at least 150`)
 check(allLandmarks.length >= 900, `only ${allLandmarks.length} landmarks in total, expected at least 900`)
 check(zeroLandmarkOsmExits === 0, `${zeroLandmarkOsmExits} coordinate-bearing OSM exits still have 0 landmarks`)
-check(allExits.every((exit) => (exit.landmarks ?? []).length <= 15), "an exit lists more than 15 landmarks")
+check(allExits.every((exit) => (exit.landmarks ?? []).length <= (exit.lmSrc === "mtr-map" ? 100 : 15)), "an exit lists more landmarks than allowed")
 const bytes = readFileSync(join(root, "data/tml-stations-info.json")).length
-check(bytes <= 250_000, `data/tml-stations-info.json is ${bytes} bytes, over the 250 KB ceiling`)
+check(bytes <= 400_000, `data/tml-stations-info.json is ${bytes} bytes, over the 400 KB ceiling`)
 
 check(
   readdirSync(join(root, "data")).sort().join() === "config.json,lines,station-colors.json,stations-info.json,tml-network.json,tml-stations-info.json,tml-track.json",
@@ -268,9 +282,9 @@ for (const m of tmlBlock.matchAll(/([A-Z]{3}): \{ bg: "(#[0-9a-f]{6})", fg: "(#[
 // All-line compact station info: data/stations-info.json.
 const allInfo = read("data/stations-info.json")
 const allInfoBytes = readFileSync(join(root, "data/stations-info.json")).length
-check(allInfoBytes <= 500_000, `data/stations-info.json is ${allInfoBytes} bytes, over the 500 KB ceiling`)
+check(allInfoBytes <= 950_000, `data/stations-info.json is ${allInfoBytes} bytes, over the 950 KB ceiling`)
 check(allInfo.meta?.version === 1, "stations-info.json must declare version 1")
-for (const key of ["builtAt", "snapshot", "linesSnapshot", "faresSnapshot", "aelFaresSnapshot", "osmSnapshot", "landsdSnapshot"]) {
+for (const key of ["builtAt", "snapshot", "linesSnapshot", "faresSnapshot", "aelFaresSnapshot", "osmSnapshot", "landsdSnapshot", "mtrMapsSnapshot"]) {
   check(/^\d{4}-\d{2}-\d{2}$/.test(allInfo.meta?.[key] ?? ""), `stations-info.json meta.${key} must be a date`)
 }
 check(allInfo.meta?.attribution?.osm?.license === "ODbL 1.0", "stations-info.json OSM licence must be ODbL 1.0")
@@ -284,13 +298,15 @@ for (const [k, v] of Object.entries(allInfo.catalog ?? {})) {
 }
 const allInfoCodes = Object.keys(allInfo.stations ?? {})
 check(allInfoCodes.length === 98 && [...allLineStations].every((c) => allInfoCodes.includes(c)), "stations-info.json must cover all 98 unique stations")
-const lmCats = new Set(["b", "s", "r", "t"])
+const lmCats = new Set(["b", "s", "r", "t", "sc", "ho", "cr", "gp", "hc", "ed", "re", "o"])
 let platPairs = 0
 let allFacTotal = 0
 let allExitTotal = 0
 let allLmStations = 0
 let allLmExits = 0
 let allLmTotal = 0
+let allLevelStations = 0
+let allMapPlatStations = 0
 for (const code of allInfoCodes) {
   const st = allInfo.stations[code]
   const lower = code.toLowerCase()
@@ -315,22 +331,36 @@ for (const code of allInfoCodes) {
     check(Array.isArray(f) && f.length === 2 && allInfo.catalog[f[0]] && (f[1] === null || typeof f[1] === "string"), `stations-info.json ${code} bad facility tuple`)
   }
   allFacTotal += facs.length
+  if (Array.isArray(st.levels) && st.levels.length >= 1) allLevelStations += 1
+  if (Array.isArray(st.mapPlatforms) && st.mapPlatforms.length >= 1) allMapPlatStations += 1
+  check(st.streets === undefined || Array.isArray(st.streets), `stations-info.json ${code} streets must be an array`)
+  for (const am of st.amenities ?? []) {
+    const text = JSON.stringify(am)
+    check(!/未核實|未確認/.test(text), `stations-info.json ${code} amenity contains unverified marker: ${text}`)
+  }
   const stExits = st.exits ?? []
   check(Array.isArray(stExits) && stExits.length >= 1, `stations-info.json ${code} must have >= 1 exit`)
   let stHasLm = false
   for (const e of stExits) {
     check(/^[A-Z]\d{0,2}$/.test(e.id ?? "") && typeof e.name === "string" && e.name.length > 0, `stations-info.json ${code} bad exit ${e.id}`)
+    check(e.src === "osm" || e.src === "mtr-bf" || e.src === "mtr-map", `stations-info.json ${code} ${e.id} unknown src ${e.src}`)
+    if (e.lmSrc !== undefined) {
+      check(e.lmSrc === "mtr-map" || e.lmSrc === "landsd", `stations-info.json ${code} ${e.id} unknown lmSrc ${e.lmSrc}`)
+    }
     if (e.landmarks !== undefined) {
+      const isMtrMap = e.lmSrc === "mtr-map"
       check(Array.isArray(e.landmarks) && e.landmarks.length >= 1, `stations-info.json ${code} ${e.id} landmarks must be non-empty array when present`)
       for (const lm of e.landmarks) {
+        const thirdOk = isMtrMap
+          ? typeof lm[2] === "string"
+          : (Number.isInteger(lm[2]) && lm[2] > 0 && lm[2] <= 400)
         check(
           Array.isArray(lm) &&
             (lm.length === 3 || lm.length === 4) &&
             typeof lm[0] === "string" &&
             lm[0].length > 0 &&
             lmCats.has(lm[1]) &&
-            Number.isInteger(lm[2]) &&
-            lm[2] >= 0 &&
+            thirdOk &&
             (lm.length === 3 || (typeof lm[3] === "string" && lm[3].length > 0)),
           `stations-info.json ${code} ${e.id} bad landmark tuple`,
         )
@@ -343,11 +373,21 @@ for (const code of allInfoCodes) {
   if (stHasLm) allLmStations += 1
   allExitTotal += stExits.length
 }
-// Shared 27 TML stations must carry identical exit ID sets across both JSONs.
+check(allLevelStations === 98, `expected 98/98 stations with levels, got ${allLevelStations}`)
+check(allMapPlatStations === 98, `expected 98/98 stations with mapPlatforms, got ${allMapPlatStations}`)
+// Shared 27 TML stations must carry identical exit IDs, levels, and streets across both JSONs.
 for (const code of infoCodes) {
   const tmlIds = (info.stations[code]?.exits ?? []).map((e) => e.id).sort().join(",")
   const allIds = (allInfo.stations[code]?.exits ?? []).map((e) => e.id).sort().join(",")
   check(tmlIds === allIds, `shared station ${code} exit IDs diverge: tml=[${tmlIds}] all=[${allIds}]`)
+  check(
+    JSON.stringify(info.stations[code]?.levels ?? []) === JSON.stringify(allInfo.stations[code]?.levels ?? []),
+    `shared station ${code} levels diverge`,
+  )
+  check(
+    JSON.stringify(info.stations[code]?.streets ?? []) === JSON.stringify(allInfo.stations[code]?.streets ?? []),
+    `shared station ${code} streets diverge`,
+  )
 }
 // Official mtr_bus_stops.csv route coverage regressions.
 const busIds = (src, code) => (src.stations[code]?.mtrBus ?? []).map((b) => b.id).sort().join(",")
@@ -357,7 +397,7 @@ check(busIds(info, "YUL") === "K65,K74", `TML YUL mtrBus mismatch: ${busIds(info
 check(busIds(allInfo, "SIH") === "K51,K51A,K54,K54A,K58", `allInfo SIH mtrBus mismatch: ${busIds(allInfo, "SIH")}`)
 check(busIds(allInfo, "TUM") === "506,K51,K51A,K52,K52A,K52P,K53,K53S,K58", `allInfo TUM mtrBus mismatch: ${busIds(allInfo, "TUM")}`)
 check(busIds(allInfo, "YUL") === "K65,K74", `allInfo YUL mtrBus mismatch: ${busIds(allInfo, "YUL")}`)
-check(allLmStations >= 90 && allLmExits >= 500, `stations-info.json landmark coverage too low: ${allLmStations}/98 stations, ${allLmExits}/${allExitTotal} exits`)
+check(allLmStations === 98 && allLmExits >= 585, `stations-info.json landmark coverage too low: ${allLmStations}/98 stations, ${allLmExits}/${allExitTotal} exits`)
 check(platPairs === 121, `expected 121 line-station platform records, got ${platPairs}`)
 for (const ln of expectedLines) {
   const f = allInfo.fares?.[ln]

@@ -89,14 +89,12 @@
 - **衍生值**：`capsuleColor(bg, dark)` 只調整亮度（色相／飽和度不變），使 `0.7` 透明度合成後對主題底色達到 WCAG 3:1，所以實際渲染 hex 可能同來源表格唔同；來源數值本身沒被改寫，亦冇任何港鐵內部設計檔或圖檔。
 - 呢檔放喺 `assets/` 而唔係 `data/`，因此 `tools/validate_data.mjs` 對 `data/` 目錄嘅三檔白名單斷言保持不變。
 
-## 7. `tmp/mtr_maps.app.min.json`（暫存資料集，未接入 app）
+## 7. 全 98 站港鐵公開圖則整合（原 `tmp/mtr_maps.app.min.json`，已接入並刪除暫存檔）
 
-- **檔名／位置**：`tmp/mtr_maps.app.min.json`（3.3 MB，minified JSON）。放 `tmp/` 而唔係 `data/`，所以 `tools/validate_data.mjs` 對 `data/` 目錄嘅白名單斷言唔受影響；app、`sw.js` 亦暫時未引用呢個檔。
-- **來源**：`metadata.source` = `https://www.mtr.com.hk/ch/customer/services/system_map.html`；`metadata.generated_at` = `2027-01-01T17:48:06Z`，`schema_version` / `dataset_version` = `1.0.0`。
-- **規模**：10 條重鐵綫（AEL、DRL、EAL、ISL、KTL、SIL、TCL、TKL、TML、TWL）、98 個車站、722 個出口、7,293 個周邊地標、3,328 條街道、21 個轉乘站。
-- **頂層結構**：`{ metadata, lines[], stations[] }`。
-  - `lines[]`：`line_code`、`name { zh, en }`、`source_group_zh`、`station_ids[]`（沿綫站序）。
-  - `stations[]`：`schema_version`、`station_id`、`pdf_slug`、`name { zh, en }`、`lines[]`、`is_interchange`、`connected_stations[]`，以及兩個圖則區塊：
-    - `street_map`：`source_sha256`、`parsed_at`、`map_version_label`、`exits[]`（`code`、`parent_code`、`label`、`accessibility[]`、`meta { source, confidence, page, bbox }`）、`nearby_places[]`（`name`、`category`、`nearest_exits[]`、`grid_ref`、`meta`）、`streets[]`、`notes[]`。
-    - `location_map`：`source_sha256`、`parsed_at`、`map_version_label`、`levels[]`（`code`、`name`、`role[]`、`meta`）、`platforms[]`、`facilities[]`、`notes[]`。
-- **座標／圖則數據**：`meta.bbox` 為港鐵站內街道圖／位置圖頁面座標（非地理座標）；`meta.source` 為 `vlm`／`ocr`，`meta.confidence` 為抽取出處信心度。
+- **整合腳本**：`tools/integrate_mtr_maps.py`（已將原 `tmp/mtr_maps.app.min.json` 整合至 `data/stations-info.json` 與 `data/tml-stations-info.json`，並刪除 `tmp/mtr_maps.app.min.json`；`sw.js` 亦不包含任何暫存檔或考卷）。
+- **來源快照**：`https://www.mtr.com.hk/ch/customer/services/system_map.html`（`generated_at = 2027-01-01T17:48:06Z`，對應 `meta.mtrMapsSnapshot = "2027-01-01"`）。
+- **整合範圍（98 站 / 10 條重鐵綫）**：
+  - 出口與地標：全 98 站共 **596 個出口**（`mtr-map` 560 個出口 / 7,856 條出口–地點連結、12 類地標並保留地圖網格參考 `grid`；`DIS`、`RAC` 等 `nearest_exits=[]` 或未覆蓋出口保留 `landsd` 後備共 30 個出口 / 146 條地標；僅 6 個出口無地點：`KOW A, B, E2, E3, E6`、`KWT D2`）。
+  - 新增欄位：`levels`（98/98 站樓層列表）、`mapPlatforms`（98/98 站全月台方向與樓層）、`streets`（周邊街道搜尋與清單）、`amenities`（已剔除 `未核實`／`未確認` 與低信心度項目）、`mapVer`（街道圖／位置圖版本標記）、`connected`（站內/地下通道連通站：`CEN↔HOK`、`TST↔ETS`、`KOW↔AUS`）。
+  - 保留欄位：OSM 出口座標／`osmId`、`data.gov.hk` 無障礙設施與官方票價矩陣、輕鐵／港鐵接駁巴士、10 日實錄月台編號與 `data/station-colors.json`。
+  - 檔案體積：`data/stations-info.json` **852,289 bytes**（上限 950 KB）、`data/tml-stations-info.json` **358,769 bytes**（上限 400 KB）；27 個共用屯馬綫車站之出口、樓層與街道完全一致。
