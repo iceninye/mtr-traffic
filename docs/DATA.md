@@ -88,3 +88,15 @@
 - **形態**：`{ 站碼: { bg, fg } }` 共 27 條，加路綫色 `TML_LINE_COLOR = "#9a3b26"`；`fg` 保留俾日後有文字壓喺色塊上嘅場景，目前圖面文字一律喺膠囊以外。
 - **衍生值**：`capsuleColor(bg, dark)` 只調整亮度（色相／飽和度不變），使 `0.7` 透明度合成後對主題底色達到 WCAG 3:1，所以實際渲染 hex 可能同來源表格唔同；來源數值本身沒被改寫，亦冇任何港鐵內部設計檔或圖檔。
 - 呢檔放喺 `assets/` 而唔係 `data/`，因此 `tools/validate_data.mjs` 對 `data/` 目錄嘅三檔白名單斷言保持不變。
+
+## 7. `tmp/mtr_maps.app.min.json`（暫存資料集，未接入 app）
+
+- **檔名／位置**：`tmp/mtr_maps.app.min.json`（3.3 MB，minified JSON）。放 `tmp/` 而唔係 `data/`，所以 `tools/validate_data.mjs` 對 `data/` 目錄嘅白名單斷言唔受影響；app、`sw.js` 亦暫時未引用呢個檔。
+- **來源**：`metadata.source` = `https://www.mtr.com.hk/ch/customer/services/system_map.html`；`metadata.generated_at` = `2027-01-01T17:48:06Z`，`schema_version` / `dataset_version` = `1.0.0`。
+- **規模**：10 條重鐵綫（AEL、DRL、EAL、ISL、KTL、SIL、TCL、TKL、TML、TWL）、98 個車站、722 個出口、7,293 個周邊地標、3,328 條街道、21 個轉乘站。
+- **頂層結構**：`{ metadata, lines[], stations[] }`。
+  - `lines[]`：`line_code`、`name { zh, en }`、`source_group_zh`、`station_ids[]`（沿綫站序）。
+  - `stations[]`：`schema_version`、`station_id`、`pdf_slug`、`name { zh, en }`、`lines[]`、`is_interchange`、`connected_stations[]`，以及兩個圖則區塊：
+    - `street_map`：`source_sha256`、`parsed_at`、`map_version_label`、`exits[]`（`code`、`parent_code`、`label`、`accessibility[]`、`meta { source, confidence, page, bbox }`）、`nearby_places[]`（`name`、`category`、`nearest_exits[]`、`grid_ref`、`meta`）、`streets[]`、`notes[]`。
+    - `location_map`：`source_sha256`、`parsed_at`、`map_version_label`、`levels[]`（`code`、`name`、`role[]`、`meta`）、`platforms[]`、`facilities[]`、`notes[]`。
+- **座標／圖則數據**：`meta.bbox` 為港鐵站內街道圖／位置圖頁面座標（非地理座標）；`meta.source` 為 `vlm`／`ocr`，`meta.confidence` 為抽取出處信心度。
