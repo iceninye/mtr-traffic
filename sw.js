@@ -3,7 +3,7 @@
 // handler below passes them straight through — nothing stale is ever replayed
 // while the network is up.
 
-const CACHE = "mtr-traffic-shell-v21"
+const CACHE = "mtr-traffic-shell-v22"
 const SHELL = [
   "./",
   "index.html",

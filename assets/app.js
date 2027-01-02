@@ -18,7 +18,7 @@ import { createModel, measuredHeadways, smoothHeadway } from "../lib/tml-model.j
 import { createEdgeTracker, createTracker } from "../lib/tml-motion.js"
 import { createProxyFetch } from "../lib/mtr-proxy.js"
 import { STRINGS } from "./strings.js"
-import { LINE_KEY, THEME_KEY, escapeHtml, nextTheme, prefersDarkMode, readPref, resolveLineCode, resolveTheme, sortByDue, writePref } from "./helpers.js"
+import { LINE_KEY, LINE_ORDER_KEY, THEME_KEY, cycleLineCode, escapeHtml, nextTheme, prefersDarkMode, readPref, reconcileLineOrder, resolveLineCode, resolveTheme, sortByDue, writePref } from "./helpers.js"
 import { ownReadings } from "./own-readings.js"
 import { capsuleColor, contrastRatio, stationColor } from "./station-colors.js"
 import { LINE_COMPACT, LINE_SHORT, PAD_BOTTOM, PAD_TOP, TRACK_DN_X, TRACK_UP_X, computeLineLayout, interchangesFor, linePalette } from "./line-meta.js"
@@ -56,7 +56,7 @@ const GAP_SHOW_SEC = 60
 const PICK_GONE_MS = 8_000
 // Displayed headway (rounded to 1 decimal) at or under 4.0 min is busy.
 const BUSY_HEADWAY_MIN = 4.0
-const BUILD = { version: "0.9.5", commit: "dev" }
+const BUILD = { version: "0.9.6", commit: "dev" }
 
 const COLORS = { UP: "var(--up)", DOWN: "var(--down)" }
 
@@ -85,6 +85,7 @@ const els = {
   period: document.getElementById("period"),
   periodText: document.getElementById("period-text"),
   pickBar: document.getElementById("pick-bar"),
+  stage: document.getElementById("stage"),
   stationCard: document.getElementById("station-card"),
   alert: document.getElementById("alert"),
   svg: document.getElementById("diagram"),
@@ -113,6 +114,9 @@ const state = {
 }
 
 let lineIndex = null
+let lineOrder = []
+let lineDragActive = false
+let suppressLineClickUntil = 0
 let lineConfigCache = new Map()
 let tmlTrackCache = null
 let currentLine = "TML"
@@ -143,6 +147,7 @@ const viewNow = () => (state.replayMode && state.replayNowMs ? state.replayNowMs
 const learnKeyFor = (code) => (code === "TML" ? LEARN_KEY : `${LEARN_KEY}-${code}`)
 const lineEntries = () => lineIndex?.lines ?? []
 const lineEntry = (code) => lineEntries().find((item) => item.code === code) ?? null
+const orderedLineEntries = () => (lineOrder.length ? lineOrder.map((code) => lineEntry(code)).filter(Boolean) : lineEntries())
 
 function effectiveTheme() {
   const sysDark = prefersDarkMode(typeof matchMedia === "function" ? matchMedia : null)
@@ -187,11 +192,12 @@ function buildLineBar() {
   if (!els.lineBar) return
   els.lineBar.setAttribute("aria-label", t().lineBarLabel)
   els.lineBar.replaceChildren()
-  for (const entry of lineEntries()) {
+  for (const entry of orderedLineEntries()) {
     const btn = document.createElement("button")
     btn.type = "button"
     btn.className = "line-pill"
     btn.dataset.line = entry.code
+    btn.draggable = false
     btn.setAttribute("aria-label", `${entry.tc} ${entry.en}`)
     btn.style.setProperty("--lc", entry.color)
     const dot = document.createElement("span")
@@ -279,6 +285,7 @@ async function boot() {
     fetchJson("data/config.json").catch(() => ({})),
   ])
   lineIndex = indexJson
+  lineOrder = reconcileLineOrder(lineEntries().map((item) => item.code), readPref(LINE_ORDER_KEY))
   feedProxy = typeof config?.feedProxy === "string" && /^https:\/\//.test(config.feedProxy) ? config.feedProxy : ""
   try {
     localStorage.removeItem(LEGACY_LEARN_KEY)
@@ -320,7 +327,7 @@ async function boot() {
     saved: readPref(LINE_KEY),
   })
   const replayUrl = params.get("replay")
-  await switchLine(initialLine, { updateUrl: false, replayUrl })
+  await switchLine(initialLine, { updateUrl: false, replayUrl, savePref: false })
 
   requestAnimationFrame(loop)
   setInterval(() => { if (!document.hidden) paintClock() }, 250)
@@ -381,7 +388,7 @@ function resetLineState() {
   els.svg.replaceChildren()
 }
 
-async function switchLine(code, { updateUrl = true, replayUrl = null } = {}) {
+async function switchLine(code, { updateUrl = true, replayUrl = null, savePref = true } = {}) {
   const target = String(code ?? "").toUpperCase()
   const entry = lineEntry(target)
   if (!entry) return
@@ -392,7 +399,7 @@ async function switchLine(code, { updateUrl = true, replayUrl = null } = {}) {
 
   resetLineState()
   currentLine = target
-  writePref(LINE_KEY, target)
+  if (savePref) writePref(LINE_KEY, target)
   paintLineBar()
   const activePill = els.lineBar?.querySelector(`.line-pill[data-line="${CSS.escape(target)}"]`)
   activePill?.scrollIntoView?.({ behavior: "smooth", inline: "center", block: "nearest" })
@@ -676,6 +683,7 @@ async function runRefresh(first, gen = switchGen) {
       state.runs = []
       setStatus("notice")
       render()
+      emitSnapshotEvent()
       return
     }
     if (!snapshot.ok) {
@@ -686,10 +694,12 @@ async function runRefresh(first, gen = switchGen) {
         setStatus("blackout")
         render()
         syncTrains()
+        emitSnapshotEvent()
         return
       }
       setStatus(state.data ? "stale" : "error")
       render()
+      emitSnapshotEvent()
       return
     }
     state.data = snapshot
@@ -701,6 +711,7 @@ async function runRefresh(first, gen = switchGen) {
     setStatus(state.blackout ? "blackout" : Date.now() - state.loadedAtMs > STALE_AFTER_MS ? "stale" : "ok")
     render()
     syncTrains()
+    emitSnapshotEvent()
   } catch (error) {
     if (gen !== switchGen || activeSignal?.aborted) return
     console.warn("refresh failed", error)
@@ -735,6 +746,7 @@ function normalizeReplayRecord(rec) {
       message: b.message ?? (b.ok === false ? "The contents are empty!" : "successful"),
       url: b.url ?? "",
       curr_time: b.curr_time,
+      sys_time: b.sys_time,
       isdelay: b.isdelay,
       data: { [`${line}-${sta}`]: b },
     }
@@ -781,6 +793,7 @@ function applyReplayStep(idx) {
   }
   render()
   syncTrains()
+  emitSnapshotEvent()
   return window.__mtrReplay.state()
 }
 
@@ -1611,7 +1624,308 @@ function loop() {
   syncTrains()
 }
 
+/* ---------------------------------------------------- read-only snapshot */
+
+function formatHktIso(ms) {
+  if (!Number.isFinite(ms)) return null
+  return `${new Date(ms + 8 * 3_600_000).toISOString().slice(0, 19)}+08:00`
+}
+
+function buildPublicSnapshot(opts = {}) {
+  const now = viewNow()
+  const includeSchedule = Boolean(opts?.includeSchedule)
+  const ctx = includeSchedule && model && network ? schedContext(now) : null
+  let up = 0
+  let down = 0
+  const trains = state.runs.map((r) => {
+    if (r.dir === "UP") up += 1
+    else if (r.dir === "DOWN") down += 1
+    const pos = r.pos ?? {}
+    const out = {
+      id: r.id,
+      dir: r.dir,
+      dest: r.dest,
+      phase: pos.phase ?? null,
+      km: Number.isFinite(r.km) ? Math.round(r.km * 1000) / 1000 : null,
+      from: pos.from ?? null,
+      to: pos.to ?? null,
+      progress: Number.isFinite(pos.progress) ? Math.round(pos.progress * 1000) / 1000 : null,
+      dueAt: Number.isFinite(pos.secsToNext) ? Math.round(now + pos.secsToNext * 1000) : null,
+      atStation: pos.phase === "dwell" || pos.phase === "wait" || pos.phase === "arrived" ? (pos.from ?? null) : null,
+      viaRacecourse: Boolean(r.viaRacecourse),
+    }
+    if (includeSchedule && ctx) {
+      const sched = buildSchedule(r, ctx)
+      out.eta = sched.leg.map((row) => ({
+        station: row.code,
+        at: Number.isFinite(row.at) ? Math.round(row.at) : null,
+        hhmm: hhmm(row.at),
+        kind: row.kind,
+      }))
+      out.returnLeg = {
+        term: sched.term,
+        shortTrip: sched.shortTrip,
+        arriveTerm: Number.isFinite(sched.arriveTerm) ? Math.round(sched.arriveTerm) : null,
+        arriveHhmm: hhmm(sched.arriveTerm),
+        leave: Number.isFinite(sched.leave) ? Math.round(sched.leave) : null,
+        leaveHhmm: hhmm(sched.leave),
+        turnSec: Number.isFinite(sched.turnSec) ? Math.round(sched.turnSec) : null,
+        source: sched.returnSource,
+        queueAhead: sched.queueAhead ?? 0,
+        queuePos: sched.queuePos ?? null,
+        turnMinSec: sched.turnMinSec ?? null,
+      }
+    }
+    return out
+  })
+  const hwDisplay = lineHeadway()
+  const roundSec = (v) => (Number.isFinite(v) ? Math.round(v * 10) / 10 : null)
+  const boards = (state.data?.boards ?? []).map((b) => {
+    const upList = sortByDue((b.trains ?? []).filter((tr) => (tr.dir || model?.dirOf?.(b.station, tr.dest)) === "UP" && tr.dest !== b.station))
+    const dnList = sortByDue((b.trains ?? []).filter((tr) => (tr.dir || model?.dirOf?.(b.station, tr.dest)) === "DOWN" && tr.dest !== b.station))
+    const pickTop = (tr) => (tr ? { dest: tr.dest, ttnt: tr.ttnt, plat: tr.plat ?? null, timeType: tr.timeType, source: tr.source || "-" } : null)
+    return {
+      station: b.station,
+      curr_time: b.currTime ?? null,
+      sys_time: b.sysTime ?? null,
+      isdelay: b.isDelay === true ? "Y" : b.isDelay === false ? "N" : null,
+      up0: pickTop(upList[0]),
+      dn0: pickTop(dnList[0]),
+    }
+  })
+  return {
+    schemaVersion: "1.0",
+    version: BUILD.version,
+    commit: BUILD.commit,
+    capturedAt: now,
+    hkt: formatHktIso(now),
+    line: currentLine,
+    status: state.status,
+    statusText: els.statusText?.textContent ?? "",
+    headway: {
+      up: roundSec(state.measured?.UP),
+      down: roundSec(state.measured?.DOWN),
+      display: hwDisplay ? Math.round((hwDisplay / 60) * 10) / 10 : null,
+    },
+    counts: {
+      up,
+      down,
+      okStations: state.stationCount,
+      totalStations: network?.stationCount ?? order.length ?? 0,
+    },
+    trains,
+    boards,
+  }
+}
+
+function emitSnapshotEvent() {
+  if (typeof window === "undefined") return
+  window.__mtrSnapshotSeq = (Number(window.__mtrSnapshotSeq) || 0) + 1
+  window.dispatchEvent(new CustomEvent("mtr:snapshot", {
+    detail: { seq: window.__mtrSnapshotSeq, line: currentLine, capturedAt: viewNow() },
+  }))
+}
+
+if (typeof window !== "undefined") {
+  window.__mtrSnapshotSeq = 0
+  window.__mtrSnapshot = buildPublicSnapshot
+}
+
 /* --------------------------------------------------------------- controls */
+
+function syncLineBarOrderDom() {
+  if (!els.lineBar) return
+  for (const code of lineOrder) {
+    const btn = els.lineBar.querySelector(`.line-pill[data-line="${CSS.escape(code)}"]`)
+    if (btn) els.lineBar.append(btn)
+  }
+}
+
+function wireLineBarReorder() {
+  const bar = els.lineBar
+  if (!bar) return
+  const LONG_PRESS_MS = 350
+  const TOUCH_CANCEL_PX = 8
+  const MOUSE_DRAG_PX = 6
+
+  let drag = null
+  let pressTimer = 0
+
+  const clearTimer = () => {
+    if (pressTimer) {
+      clearTimeout(pressTimer)
+      pressTimer = 0
+    }
+  }
+
+  const cleanup = (rollback = false) => {
+    clearTimer()
+    if (!drag) return
+    const { pill, pointerId, active } = drag
+    drag = null
+    lineDragActive = false
+    bar.classList.remove("is-reordering")
+    pill.classList.remove("is-dragging")
+    pill.style.transform = ""
+    if (pill.hasPointerCapture?.(pointerId)) {
+      try { pill.releasePointerCapture(pointerId) } catch {}
+    }
+    if (active && rollback) syncLineBarOrderDom()
+  }
+
+  const activateDrag = (e) => {
+    if (!drag || drag.active) return
+    drag.active = true
+    lineDragActive = true
+    drag.lastClientX = e?.clientX ?? drag.lastClientX
+    drag.startX = drag.lastClientX
+    bar.classList.add("is-reordering")
+    drag.pill.classList.add("is-dragging")
+    try { drag.pill.setPointerCapture?.(drag.pointerId) } catch {}
+    try { navigator.vibrate?.(10) } catch {}
+  }
+
+  bar.addEventListener("contextmenu", (event) => {
+    if (drag?.active || pressTimer) event.preventDefault()
+  })
+
+  bar.addEventListener("pointerdown", (event) => {
+    const pill = event.target.closest?.(".line-pill[data-line]")
+    if (!pill || !bar.contains(pill)) return
+    if (event.pointerType === "mouse" && event.button !== 0) return
+    cleanup(true)
+    drag = {
+      pill,
+      pointerId: event.pointerId,
+      pointerType: event.pointerType,
+      startX: event.clientX,
+      startY: event.clientY,
+      lastClientX: event.clientX,
+      active: false,
+      moved: false,
+    }
+    if (event.pointerType !== "mouse") {
+      pressTimer = setTimeout(() => {
+        pressTimer = 0
+        activateDrag()
+      }, LONG_PRESS_MS)
+    }
+  })
+
+  bar.addEventListener("pointermove", (event) => {
+    if (!drag || event.pointerId !== drag.pointerId) return
+    drag.lastClientX = event.clientX
+    const dx = event.clientX - drag.startX
+    const dy = event.clientY - drag.startY
+    if (!drag.active) {
+      if (drag.pointerType === "mouse") {
+        if (Math.abs(dx) >= MOUSE_DRAG_PX) activateDrag(event)
+        else return
+      } else {
+        if (Math.hypot(dx, dy) > TOUCH_CANCEL_PX) cleanup(false)
+        return
+      }
+    }
+    event.preventDefault()
+    const pill = drag.pill
+    const barRect = bar.getBoundingClientRect()
+    if (event.clientX < barRect.left + 28) bar.scrollLeft -= 8
+    else if (event.clientX > barRect.right - 28) bar.scrollLeft += 8
+
+    const prev = pill.previousElementSibling
+    const next = pill.nextElementSibling
+    const beforeLeft = pill.getBoundingClientRect().left
+    let swapped = false
+    if (prev && prev.classList.contains("line-pill")) {
+      const r = prev.getBoundingClientRect()
+      if (event.clientX < r.left + r.width / 2) {
+        bar.insertBefore(pill, prev)
+        swapped = true
+      }
+    }
+    if (!swapped && next && next.classList.contains("line-pill")) {
+      const r = next.getBoundingClientRect()
+      if (event.clientX > r.left + r.width / 2) {
+        bar.insertBefore(next, pill)
+        swapped = true
+      }
+    }
+    if (swapped) {
+      const afterLeft = pill.getBoundingClientRect().left
+      drag.startX += afterLeft - beforeLeft
+      drag.moved = true
+    }
+    pill.style.transform = `translateX(${(event.clientX - drag.startX).toFixed(1)}px) scale(1.04)`
+  })
+
+  const finishDrag = (event) => {
+    if (!drag || (event && event.pointerId !== drag.pointerId)) return
+    const wasActive = drag.active
+    const wasMoved = drag.moved
+    cleanup(false)
+    if (wasActive) {
+      suppressLineClickUntil = Date.now() + 300
+      if (wasMoved) {
+        const nextOrder = [...bar.querySelectorAll(".line-pill[data-line]")].map((el) => el.dataset.line)
+        lineOrder = reconcileLineOrder(lineEntries().map((item) => item.code), nextOrder)
+        writePref(LINE_ORDER_KEY, JSON.stringify(lineOrder))
+      }
+    }
+  }
+
+  bar.addEventListener("pointerup", finishDrag)
+  bar.addEventListener("pointercancel", (event) => {
+    if (!drag || event.pointerId !== drag.pointerId) return
+    cleanup(true)
+  })
+  window.addEventListener("blur", () => cleanup(true))
+}
+
+function wireStageSwipe() {
+  const stage = els.stage
+  if (!stage) return
+  const EDGE_GUARD_PX = 28
+  const MIN_SWIPE_PX = 56
+  const AXIS_RATIO = 1.6
+  const MAX_SWIPE_MS = 700
+  let touch = null
+
+  stage.addEventListener("touchstart", (event) => {
+    touch = null
+    if (lineDragActive || card?.isOpen()) return
+    if (event.touches.length !== 1) return
+    if (event.target.closest?.("#line-bar, #station-card, select, input, textarea, .scard")) return
+    const p = event.touches[0]
+    const w = window.innerWidth || document.documentElement.clientWidth
+    if (p.clientX <= EDGE_GUARD_PX || p.clientX >= w - EDGE_GUARD_PX) return
+    touch = { x: p.clientX, y: p.clientY, t: Date.now() }
+  }, { passive: true })
+
+  stage.addEventListener("touchmove", (event) => {
+    if (!touch) return
+    if (event.touches.length !== 1 || lineDragActive || card?.isOpen()) touch = null
+  }, { passive: true })
+
+  stage.addEventListener("touchcancel", () => { touch = null }, { passive: true })
+
+  stage.addEventListener("touchend", (event) => {
+    if (!touch) return
+    const start = touch
+    touch = null
+    if (lineDragActive || card?.isOpen() || event.changedTouches.length !== 1) return
+    const p = event.changedTouches[0]
+    const dx = p.clientX - start.x
+    const dy = p.clientY - start.y
+    const dt = Date.now() - start.t
+    if (dt > MAX_SWIPE_MS || Math.abs(dx) < MIN_SWIPE_PX) return
+    if (Math.abs(dx) < Math.abs(dy) * AXIS_RATIO) return
+    if (!lineOrder.length) return
+    const next = cycleLineCode(lineOrder, currentLine, dx < 0 ? 1 : -1)
+    if (next && (next !== currentLine || state.replayMode)) {
+      switchLine(next, { updateUrl: true, replayUrl: null, savePref: true })
+    }
+  }, { passive: true })
+}
 
 function wireControls() {
   document.addEventListener("visibilitychange", () => {
@@ -1631,11 +1945,18 @@ function wireControls() {
     })
   }
   els.lineBar?.addEventListener("click", (event) => {
+    if (Date.now() < suppressLineClickUntil) {
+      event.preventDefault()
+      event.stopPropagation()
+      return
+    }
     const pill = event.target.closest?.(".line-pill[data-line]")
     if (!pill) return
     const next = pill.dataset.line
-    if (next && (next !== currentLine || state.replayMode)) switchLine(next, { updateUrl: true, replayUrl: null })
+    if (next && (next !== currentLine || state.replayMode)) switchLine(next, { updateUrl: true, replayUrl: null, savePref: true })
   })
+  wireLineBarReorder()
+  wireStageSwipe()
   els.themeToggle?.addEventListener("click", () => {
     const next = nextTheme(effectiveTheme())
     writePref(THEME_KEY, next)

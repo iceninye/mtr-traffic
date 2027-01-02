@@ -21,6 +21,55 @@ export function sortByDue(list) {
 
 export const THEME_KEY = "mtr-traffic-theme"
 export const LINE_KEY = "mtr-traffic-line"
+export const LINE_ORDER_KEY = "mtr-traffic-line-order"
+
+// Reconcile a saved line order (JSON array or comma-separated codes) against
+// the current valid line codes: drop unknown codes, deduplicate, and append any
+// new lines in index.json order.
+export function reconcileLineOrder(validCodes, savedRaw) {
+  const valid = []
+  const validSet = new Set()
+  for (const raw of validCodes ?? []) {
+    const code = String(raw).trim().toUpperCase()
+    if (!code || validSet.has(code)) continue
+    validSet.add(code)
+    valid.push(code)
+  }
+  let parsed = []
+  if (Array.isArray(savedRaw)) {
+    parsed = savedRaw
+  } else if (typeof savedRaw === "string" && savedRaw.trim()) {
+    try {
+      const json = JSON.parse(savedRaw)
+      if (Array.isArray(json)) parsed = json
+    } catch {
+      parsed = savedRaw.split(",")
+    }
+  }
+  const out = []
+  const seen = new Set()
+  for (const item of parsed) {
+    const code = String(item ?? "").trim().toUpperCase()
+    if (!code || !validSet.has(code) || seen.has(code)) continue
+    seen.add(code)
+    out.push(code)
+  }
+  for (const code of valid) {
+    if (!seen.has(code)) out.push(code)
+  }
+  return out
+}
+
+// Step forward (+1) or backward (-1) cyclically through orderedCodes.
+export function cycleLineCode(orderedCodes, currentCode, delta) {
+  const list = Array.isArray(orderedCodes) ? orderedCodes : []
+  if (!list.length) return currentCode
+  const cur = String(currentCode ?? "").trim().toUpperCase()
+  const idx = list.indexOf(cur)
+  if (idx < 0) return list[0]
+  const step = Number(delta) || 0
+  return list[((idx + step) % list.length + list.length) % list.length]
+}
 
 // Resolve initial MTR line code: ?line=CODE > #CODE > saved preference > default.
 export function resolveLineCode(validCodes, defaultCode = "TML", { search = "", hash = "", saved = null } = {}) {
