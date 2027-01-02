@@ -2,6 +2,30 @@
 
 所有重要改動都會記錄喺此檔。
 
+## [0.9.6] - 2027-01-02
+
+針對真機實測嘅回程折返預測、手機頂部工具列排版、手勢切綫與拖曳排序偏好記憶，並為長駐記錄暴露只讀快照接口，升版至 **`v0.9.6`** / **`mtr-traffic-shell-v22`**。
+
+### 回程開出預測修正（`assets/train-schedule.js`）
+- **根因**：① `opp` 方向硬編碼 `term === "WKS" ? "TUM" : "WKS"`，令非屯馬綫總站查唔到對向看板；② 總站待發池只計 `wait`、漏計 `dwell` 離站側列車；③ 雙月台最短折返下限偏低（`120s`）；④ `boardTol` 只容許 1 個班距且 `MAX_GRID_BEATS = 4` 截斷遠距列車嘅排隊步進。
+- **修正**：改用 `model.termini[term].outDir` 兼容全 10 綫；雙月台 `TURN_MIN_SEC = 180` 秒、單月台 `SINGLE_PLAT_TURN_MIN_SEC = 120` 秒（`WHA`/`POA`/`SUN`/`DIS`/`AWE`/`HOK`）；將 `wait` 與離站方向 `dwell` 列車一併納入總站折返池預留槽位並設 `lastAssigned = poolLastDep`；`boardTol` 維持 1 個班距並配合 `maxTurnMs` 防止誤揀遠距後車或爬坡失真，移除 `MAX_GRID_BEATS = 4` 截斷；回傳新增 `queueAhead`、`queuePos`、`turnMinSec`。
+- `tools/validate_model.mjs` 新增星期六 `07:22` `DIH → HIK` 往烏溪沙（班距 5.1 分、池內 2 班＋前方 4 班）及 `KTL WHA`、`TKL POA/LHP`、`EAL LOW` 回歸單測。
+
+### 頂部同行工具列（`index.html`、`assets/strings.js`、`assets/app.css`）
+- `快速跳站…` 精簡為 **`跳站`**；將原本獨立一行嘅星期／時段／班距膠囊合併至 `.tools-row`，與 `跳站` 及 `夜間／日間` 按鈕並排同一行。
+- 保留完整中文字眼（唔縮寫），以 `clamp()` 字級與內距確保最長字串（`星期日及公眾假期 · 非繁忙 · 班距約 12.5 分`）喺 `375×667` 與 `390×844` 零換行、零截斷、零碰撞、零橫向溢出。
+
+### 左右循環滑動、拖曳排序與偏好記憶（`assets/helpers.js`、`assets/app.js`、`assets/app.css`）
+- 新增 `LINE_ORDER_KEY`（`mtr-traffic-line-order`）、`reconcileLineOrder()` 及 `cycleLineCode()`。
+- `#stage` 支援左右滑動首尾循環切換路綫（忽略左右邊緣 `<= 28px`、多指、開啟站卡／`#line-bar` 內觸控及非水平滑動）。
+- `#line-bar` 以 **Pointer Events** 實作拖曳排序（手機長按 `350ms`、桌面拖動 `>= 6px`），支援即時換位、取消回滾與 `localStorage` 持久化；短按與橫掃維持原本體驗。
+- 無參數網址自動還原上次路綫（`mtr-traffic-line`）與自訂排序；明確指定 `?line=XXX` 或 `#XXX` 時優先打開但不覆寫原本記憶直至用戶主動切綫。
+
+### 只讀快照接口與快取升版
+- `lib/mtr-schedule.js` 補透出 `currTime`、`sysTime`、`isDelay`（純附加欄位，零物理引擎改動）。
+- `assets/app.js` 掛載零外發請求只讀接口 `window.__mtrSnapshot(opts)`（`schemaVersion: "1.0"`，含 `trains`、`boards`，`includeSchedule: true` 時附帶 `eta` 與 `returnLeg`），並於每次輪詢／重放完成後遞增 `window.__mtrSnapshotSeq` 及派發 `mtr:snapshot` 事件。
+- `sw.js` 與 `tools/validate_sw.mjs` 升至 **`mtr-traffic-shell-v22`**（確認不含 `tmp/` 或 `tools/fixtures/`）。
+
 ## [0.9.5] - 2027-01-01
 
 直接讀取 repo 內暫存嘅全港鐵 98 站公開街道圖／位置圖整理檔（`tmp/mtr_maps.app.min.json`），透過 `tools/integrate_mtr_maps.py` 整合入 `data/stations-info.json` 與 `data/tml-stations-info.json`，完成驗證後已刪除該暫存檔；同步升版至 **`v0.9.5`** / **`mtr-traffic-shell-v21`**。

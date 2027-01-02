@@ -204,11 +204,10 @@ button {
 
 .status-bar {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 6px 10px;
-  margin-top: 8px;
+  gap: 4px 8px;
+  margin-top: 6px;
 }
 
 .status {
@@ -217,41 +216,51 @@ button {
   gap: 7px;
   font-size: 12px;
   color: var(--muted);
-  min-height: 26px;
+  min-height: 22px;
   font-variant-numeric: tabular-nums;
+}
+
+.tools-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 5px;
+  flex-wrap: nowrap;
+  min-width: 0;
 }
 
 .top-tools {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
   margin-left: auto;
+  flex: none;
 }
 
 .jump-select,
 .theme-btn {
-  height: 28px;
+  height: 26px;
   font: inherit;
-  font-size: 12px;
+  font-size: clamp(10.5px, 2.8vw, 12px);
   font-weight: 600;
   color: var(--text);
   background-color: var(--panel-2);
   border: 1px solid var(--edge);
-  border-radius: 8px;
+  border-radius: 7px;
   transition: border-color 0.15s ease, background-color 0.15s ease;
 }
 
 .jump-select {
-  padding: 0 8px;
-  max-width: 132px;
+  padding: 0 4px 0 6px;
+  max-width: 66px;
   cursor: pointer;
 }
 
 .theme-btn {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  padding: 0 9px;
+  gap: 4px;
+  padding: 0 7px;
   white-space: nowrap;
 }
 
@@ -305,11 +314,17 @@ button {
 
 /* Period badge: day of week, busy or not, headway (measured live from the feed). */
 .period {
-  display: inline-block;
-  margin-top: 6px;
-  padding: 2px 9px;
+  display: inline-flex;
+  align-items: center;
+  flex: 0 1 auto;
+  min-width: 0;
+  margin-top: 0;
+  padding: 2px clamp(5px, 1.6vw, 9px);
   border-radius: 999px;
-  font-size: 11.5px;
+  font-size: clamp(9.5px, 2.55vw, 11.5px);
+  line-height: 1.35;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
   font-variant-numeric: tabular-nums;
   color: var(--muted);
   border: 1px solid var(--edge);
@@ -1438,7 +1453,22 @@ body { -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; 
   font-size: 12px;
   font-weight: 650;
   white-space: nowrap;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
   transition: border-color 0.14s ease, background-color 0.14s ease, color 0.14s ease;
+}
+.line-bar.is-reordering {
+  touch-action: none;
+  overflow-x: hidden;
+}
+.line-pill.is-dragging {
+  position: relative;
+  z-index: 10;
+  box-shadow: 0 6px 16px rgb(0 0 0 / 0.28);
+  opacity: 0.94;
+  cursor: grabbing;
+  transition: none;
 }
 .line-pill:hover { border-color: var(--muted); }
 .line-pill:focus-visible { outline: 2px solid var(--text); outline-offset: 1px; }

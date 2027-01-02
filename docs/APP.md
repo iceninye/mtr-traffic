@@ -6,19 +6,19 @@
 
 ```
 mtr-traffic/
-├── index.html                 # 單頁入口（防閃白主題預載、頁首 10 綫切換列、工具列、警訊列、SVG 動態圖、頁尾）
-├── sw.js                      # Service Worker（mtr-traffic-shell-v21，網絡優先＋3 秒快取後備，預快取全 10 綫設定與車站色／全 98 站公開車站圖則與地標資料；tools/fixtures 永不入快取）
+├── index.html                 # 單頁入口（防閃白主題預載、頁首 10 綫切換列、狀態列、同行工具列、警訊列、SVG 動態圖、頁尾）
+├── sw.js                      # Service Worker（mtr-traffic-shell-v22，網絡優先＋3 秒快取後備，預快取全 10 綫設定與車站色／全 98 站公開車站圖則與地標資料；tools/fixtures 永不入快取）
 ├── site.webmanifest           # PWA 設定
 ├── wrangler.jsonc             # Cloudflare Workers Static Assets 設定
 ├── assets/
-│   ├── app.js                 # 主程式：10 綫切換隔離（AbortController）、輪詢、DAG SVG 繪圖（量度真實字寬避免重疊）、動畫迴圈、日／夜主題、快速跳站、揀車、可選 ?replay 重放
-│   ├── app.css                # 樣式表（動態綫色 token、10 綫切換膠囊列、日／夜主題、單月台／月台徽章、揀車列、車站卡）
+│   ├── app.js                 # 主程式：10 綫切換隔離（AbortController）、左右循環滑動、Pointer Events 拖曳排序、只讀 window.__mtrSnapshot() 快照接口、輪詢、DAG SVG 繪圖、動畫迴圈、日／夜主題、跳站、揀車、可選 ?replay 重放
+│   ├── app.css                # 樣式表（動態綫色 token、10 綫切換膠囊列與拖曳樣式、同行工具列、日／夜主題、單月台／月台徽章、揀車列、車站卡）
 │   ├── line-meta.js           # 純函式：10 綫港鐵標準色、WCAG 主題調色盤、全綫轉乘表、Y 型分岔與可摺疊馬場並聯 DAG 佈局引擎（最小行距 72px）
 │   ├── station-colors.js      # 全港鐵 98 站公開顏色（保留 TML 27 站）+ capsuleColor() 與 cardHeaderPalette() WCAG AA 保護（CC BY-SA 4.0，見 NOTICE 第 5 節）
-│   ├── train-schedule.js      # 純函式：全綫到站時間與三級折返推算
+│   ├── train-schedule.js      # 純函式：全綫到站時間與三級折返推算（含全 10 綫總站折返池、FIFO 排隊守恆與單／雙月台最短折返下限）
 │   ├── station-card.js        # 車站卡：WCAG AA 馬賽克頂欄、實測各方向月台與樓層／全月台摺疊列表、上一站／下一站 DAG 切換、全綫轉乘與連通站、公開票價、12 類出口地點與周邊街道搜尋、站內設施／無障礙、官方 PDF（含版本標記）
 │   ├── strings.js             # 繁體中文介面字串與 ~N km 格式化
-│   ├── helpers.js             # 共用純函式（讀數鍵、路綫 URL/偏好解析、日／夜主題解析、NFKC 搜尋正規化、Escape、localStorage 包裝）
+│   ├── helpers.js             # 共用純函式（讀數鍵、路綫 URL/偏好/排序校準/循環切換、日／夜主題解析、NFKC 搜尋正規化、Escape、localStorage 包裝）
 │   ├── own-readings.js        # 站牌讀數與畫面列車對應
 │   ├── weather.js             # 天文台公開天氣：三級降級（今日預測→當前觀測→淨日期）、獨立 20 分鐘輪詢
 │   └── icon.svg               # 應用圖示

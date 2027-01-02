@@ -96,7 +96,7 @@ export const STRINGS = {
     themeNight: "夜間",
     themeToDay: "切換至日間淺色模式",
     themeToNight: "切換至夜間深色模式",
-    jumpPlaceholder: "快速跳站…",
+    jumpPlaceholder: "跳站",
     jumpLabel: "快速跳至車站並開啟車站資訊",
     // ---------------------------------------------------------- station card
     // Tapping a station row opens this panel. Everything in it is public:

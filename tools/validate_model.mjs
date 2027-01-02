@@ -8,10 +8,10 @@ import { createEdgeTracker, createTracker, follow, SAFE_SPACING_KM, TERMINAL_MIN
 import { estimateTrains, setChainToleranceMs, setHopModel } from "../lib/mtr-estimate.js"
 import { createNetwork } from "../lib/mtr-network.js"
 import { STRINGS } from "../assets/strings.js"
-import { nextTheme, normalizeQuery, resolveLineCode, resolveTheme, sortByDue } from "../assets/helpers.js"
+import { cycleLineCode, nextTheme, normalizeQuery, reconcileLineOrder, resolveLineCode, resolveTheme, sortByDue } from "../assets/helpers.js"
 import { BRANCH_UP_X, TRACK_UP_X, computeLineLayout, interchangesFor, linePalette } from "../assets/line-meta.js"
 import { ALL_STATION_COLORS, CAPSULE_ALPHA, CAPSULE_RING, MIN_CAPSULE_CONTRAST, STATION_COLORS, THEME_BG, capsuleColor, cardHeaderPalette, cardHeaderText, contrastRatio, hexToRgb, paintedCapsule, rgbToHsl, stationColor } from "../assets/station-colors.js"
-import { DWELL_SEC, TURN_MIN_SEC, buildSchedule, hhmm, passedCount } from "../assets/train-schedule.js"
+import { DWELL_SEC, SINGLE_PLAT_TURN_MIN_SEC, TURN_MIN_SEC, buildSchedule, hhmm, passedCount, turnMinSec } from "../assets/train-schedule.js"
 import { hkToday, pickObservedTemp, weatherLine } from "../assets/weather.js"
 import { adjacentInGraph, adjacentStations, defaultFareDest, exitBadgeHtml, lookupFare, mosaicPalette, mosaicSvg, mosaicTiles } from "../assets/station-card.js"
 
@@ -1350,6 +1350,88 @@ check(contrastRatio("#ffffff", STATION_COLORS.MEF.bg) > 3 && contrastRatio("#fff
     allInfoEntries.length === 98 &&
       allInfoEntries.every((st) => Array.isArray(st.levels) && st.levels.length > 0 && Array.isArray(st.mapPlatforms) && st.mapPlatforms.length > 0),
     "allInfoJson must carry levels and mapPlatforms for all 98 stations",
+  )
+  // v0.9.6: reconcileLineOrder & cycleLineCode.
+  const baseOrder = ["TML", "AEL", "DRL", "EAL", "ISL", "KTL", "SIL", "TCL", "TKL", "TWL"]
+  check(
+    reconcileLineOrder(baseOrder, JSON.stringify(["EAL", "BOGUS", "TML", "EAL", "isl"])).join(",") === "EAL,TML,ISL,AEL,DRL,KTL,SIL,TCL,TKL,TWL",
+    "reconcileLineOrder filters invalid codes, deduplicates, and appends missing lines",
+  )
+  check(reconcileLineOrder(baseOrder, "TWL,TML").slice(0, 3).join(",") === "TWL,TML,AEL", "reconcileLineOrder supports CSV fallback")
+  check(cycleLineCode(baseOrder, "TWL", 1) === "TML" && cycleLineCode(baseOrder, "TML", -1) === "TWL", "cycleLineCode wraps around both ends")
+  check(cycleLineCode(baseOrder, "EAL", 1) === "ISL" && cycleLineCode(baseOrder, "EAL", -1) === "DRL", "cycleLineCode steps forward and backward")
+
+  // v0.9.6: Saturday 07:22 DIH->HIK (bound for WKS, 5.1 min headway, 1 wait + 1 dep-dwell in WKS pool + 4 ahead trains).
+  const satNow = Date.parse("2027-01-02T07:22:12+08:00")
+  const hwMs = 306_000 // 5.1 min
+  const wksPoolWait = {
+    id: "pool-wait", dir: "UP", dest: "TUM", t0: satNow,
+    pos: { phase: "wait", from: "WKS", secsToNext: 120 },
+    train: { path: [...model.order].reverse(), obs: [] }, passes: new Map(),
+  }
+  const wksPoolDwell = {
+    id: "pool-dwell", dir: "UP", dest: "TUM", t0: satNow - 60_000,
+    pos: { phase: "dwell", from: "WKS", secsToNext: 15 },
+    train: { path: [...model.order].reverse(), obs: [] }, passes: new Map(),
+  }
+  const satObs = [
+    boardObs("WKS", "TUM", satNow + 15_000),
+    boardObs("WKS", "TUM", satNow + 120_000),
+    boardObs("WKS", "TUM", satNow + 120_000 + hwMs),
+    boardObs("WKS", "TUM", satNow + 120_000 + hwMs * 2),
+  ]
+  const focalArrWks = Date.parse("2027-01-02T07:45:00+08:00")
+  const focalT0 = focalArrWks - tripCum[26] * 1000
+  const aheadRuns = [1, 2, 3, 4].map((k) => ({
+    ...fullRun(focalT0 - k * hwMs),
+    id: `ahead-${k}`,
+  }))
+  const focalRun = { ...fullRun(focalT0), id: "focal-dih-hik" }
+  const satCtx = schedCtx({
+    now: satNow,
+    newestAt: satNow,
+    measured: { UP: 306, DOWN: 306 },
+    observations: satObs,
+    runs: [wksPoolWait, wksPoolDwell, ...aheadRuns, focalRun],
+  })
+  const aheadScheds = aheadRuns.map((r) => buildSchedule(r, satCtx))
+  const focalSched = buildSchedule(focalRun, satCtx)
+  check(focalSched.queueAhead === 6 && focalSched.queuePos === 7, `07:22 focal train queues behind 2 pool + 4 ahead trains (got ahead=${focalSched.queueAhead}, pos=${focalSched.queuePos})`)
+  check(focalSched.turnMinSec === TURN_MIN_SEC && focalSched.turnSec >= TURN_MIN_SEC - 1e-6, `07:22 focal turnaround respects ${TURN_MIN_SEC}s floor (got ${focalSched.turnSec})`)
+  for (const [i, sc] of aheadScheds.entries()) {
+    check(focalSched.leave > sc.leave, `07:22 focal train leaves strictly after ahead-${i + 1} (${hhmm(focalSched.leave)} > ${hhmm(sc.leave)})`)
+  }
+
+  // v0.9.6: Multi-line returnLeg() & single/dual-platform turnaround floor checks.
+  const ktlModel = createModel(read("data/lines/ktl.json"), null)
+  const tklModel = createModel(tklCfg, null)
+  const ealNet2 = createNetwork(ealCfg)
+  const ealModel2 = createModel(ealCfg, null)
+  check(turnMinSec(ktlModel, "WHA") === SINGLE_PLAT_TURN_MIN_SEC, "KTL WHA uses single-platform turnMinSec")
+  check(turnMinSec(tklModel, "POA") === SINGLE_PLAT_TURN_MIN_SEC, "TKL POA uses single-platform turnMinSec")
+  check(turnMinSec(tklModel, "LHP") === TURN_MIN_SEC, "TKL LHP uses dual-platform turnMinSec")
+  const ealLowPath = ealModel2.pathFor("UP", "LOW", false)
+  const ealLowCum = ealModel2.cumArrival(ealLowPath)
+  const ealT0 = satNow - 600_000
+  const ealLowArr = ealT0 + ealLowCum.at(-1) * 1000
+  const ealRun = {
+    id: "eal-low-1", dir: "UP", dest: "LOW", t0: ealT0,
+    pos: { phase: "run", from: ealLowPath[5], to: ealLowPath[6] },
+    train: { path: ealLowPath, obs: [] }, passes: new Map(),
+  }
+  const ealSched = buildSchedule(ealRun, {
+    model: ealModel2,
+    network: ealNet2,
+    routes: ealNet2.routes,
+    observations: [{ station: "LOW", dest: "ADM", dir: "DOWN", dueAt: ealLowArr + 240_000, observedAt: satNow, ttnt: 0, timeType: "D", source: "" }],
+    measured: { UP: 300, DOWN: 300 },
+    newestAt: satNow,
+    now: satNow,
+    runs: [ealRun],
+  })
+  check(
+    ealSched.downDir === "DOWN" && ealSched.return !== null && ealSched.returnSource === "board" && ealSched.leave === ealLowArr + 240_000,
+    `EAL LOW returnLeg finds DOWN opposite board (got dir=${ealSched.downDir}, src=${ealSched.returnSource})`,
   )
 }
 
